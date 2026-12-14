@@ -49,7 +49,9 @@ var st=document.getElementById('st'),msg=document.getElementById('msg');
 var all=[],cur='',want='',wantTs=0,lastKey='',ticks=0,seenSeq=-1,bootId=-1;
 function upd(s){st.textContent='生物 '+s.count+'   珊瑚 '+s.coral+'   食物 '+s.food+'   信号 '+s.rssi+'dBm'}
 function flash(t){msg.textContent=t;setTimeout(function(){msg.textContent=''},900)}
-function refresh(){fetch('/api/state?_='+Date.now(),{cache:'no-store'}).then(function(r){return r.json()}).then(upd).catch(function(){})}
+function ok2(){st.style.color='#6a7a8c';st.onclick=null}
+function bad(t){st.style.color='#ff8a8a';st.textContent=t+' · 点这里重试';st.onclick=function(){location.reload()}}
+function refresh(){fetch('/api/state?_='+Date.now(),{cache:'no-store'}).then(function(r){return r.json()}).then(function(s){ok2();upd(s)}).catch(function(){bad('连不上板子')})}
 function tap(el,u,tip){
   if(el._busy)return; el._busy=1;
   el.style.opacity='0.55';
@@ -100,18 +102,26 @@ function loadThemes(){
     }
     var key=cur+'|'+all.length+'|'+(all.length?JSON.stringify(all):'');
     if(key!=lastKey){ lastKey=key; applyUI(); }
-  }).catch(function(){});
+    if(!all.length) bad('主题列表是空的(板子返回0个主题)');
+  }).catch(function(){bad('连不上板子')});
 }
 function setTheme(id){
   if(id==cur)return;
   want=id; wantTs=Date.now(); cur=id;
   applyUI();          // all 里本来就有每个主题的 actions → 点完立刻就是该主题的操作界面
   flash('切换到 '+id+'…');
-  // 写请求的响应直接带回 cur+seq：用它定稿，不再补发 GET /api/themes
+  postTheme(id, 2);
+}
+// 写请求的响应直接带回 cur+seq：用它定稿，不再补发 GET /api/themes。
+// 失败就重试（板子偶尔会因为 WiFi 抖动丢掉一个连接，读请求靠轮询自愈，
+// 写请求不能丢，否则就是"点了没反应"）。同 id 重复提交是幂等的，安全。
+function postTheme(id, tries){
   fetch('/api/theme?id='+id,{method:'POST',cache:'no-store'}).then(function(r){return r.json()}).then(function(d){
     if(!d||!d.cur||!adoptVer(d)) return;
     if(d.cur==id){ want=''; cur=id; applyUI(); }
-  }).catch(function(){});
+  }).catch(function(){
+    if(tries>0) setTimeout(function(){ postTheme(id,tries-1); },250);
+  });
 }
 loadThemes();
 (function loop(){
@@ -124,31 +134,44 @@ loadThemes();
 })()
 </script></body></html>"""
 
-STAT_JSON = b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n'
-OK_JSON = STAT_JSON
-NOTFOUND = b"HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n"
+# ---------------- 响应头 ----------------
+# 必须带 Content-Length。原来只靠 "Connection: close" 让浏览器读到 EOF 来界定 body，
+# 而 lwIP 在 send 之后立刻 close 时有可能发 RST（尤其最后一段还没被 ACK），
+# 浏览器会把已经收到的内容判为不完整直接丢弃 —— 表现就是页面框架出来了、但
+# /api/themes 和 /api/state 全部失败、状态永远停在"连接中…"。
+# curl 对这种响应很宽容，手机 Safari 不宽容，所以是"电脑上好的、手机上坏的"。
+HDR_200 = b'HTTP/1.1 200 OK\r\nCache-Control: no-store\r\nConnection: close\r\n'
+HDR_404 = b'HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n'
+
+_PAGE_B = PAGE.encode()
+
+try:
+    _sleep_ms = time.sleep_ms          # 板子上有
+except AttributeError:
+    def _sleep_ms(ms):                 # PC 上跑测试时用
+        time.sleep(ms / 1000.0)
 
 
-def _read_more(c, buf, block_ms=0):
-    """读一次 socket，追加到 buf。
+def _resp(ctype, payload):
+    """拼一个带 Content-Length 的完整响应"""
+    return (HDR_200 + b'Content-Type: ' + ctype + b'\r\nContent-Length: ' +
+            str(len(payload)).encode() + b'\r\n\r\n' + payload)
 
-    block_ms > 0：最多阻塞等这么久（新连接的首包，通常数据已在缓冲区）
-    block_ms = 0：非阻塞（续读，没数据就下一帧再来）
-    返回 (累积字节, 对端是否已关闭)
-    """
-    try:
-        c.settimeout(block_ms / 1000.0 if block_ms > 0 else 0)
-    except Exception:
-        return buf, True
-    try:
-        d = c.recv(768)
-    except OSError:
-        return buf, False          # 还没数据（EAGAIN / 超时）：不算断开
-    except Exception:
-        return buf, True
-    if not d:
-        return buf, True           # 对端主动关闭
-    return buf + d, False
+
+def _send_all(c, data):
+    """send 可能只写出一部分（lwIP 缓冲满时返回已写字节数），必须循环写全。
+    原来只调一次 c.send(body)，大一点的响应（页面 ~1.9KB）有可能被截断。"""
+    n = len(data)
+    off = 0
+    while off < n:
+        try:
+            k = c.send(data[off:])
+        except OSError:
+            return False
+        if not k or k < 0:
+            return False
+        off += k
+    return True
 
 
 class HttpBridge(Bridge):
@@ -159,7 +182,6 @@ class HttpBridge(Bridge):
         self.ip = "0.0.0.0"
         self.rssi = 0
         self._last_srv = -1000
-        self._pend = []            # 还没收全请求的连接 [(socket, 截止ms, 已收字节)]
         # 状态版本号：每次主题变化 +1。页面只接受"序号不小于已见"的响应，
         # 读请求就算抢在写请求前面到达，它带回的旧序号也会被页面丢掉，
         # 竞态从"靠时序运气"变成"可判定"。boot 用于板子重启后序号归零时重置页面。
@@ -169,6 +191,11 @@ class HttpBridge(Bridge):
             self.boot = random.getrandbits(30)
         except Exception:
             self.boot = 12345
+        # 诊断计数器（/api/diag）：排查"页面卡住"时用来区分是"请求没到"还是"回包失败"
+        self.d_acc = 0      # 接受的连接数
+        self.d_ok = 0       # 成功回包数
+        self.d_empty = 0    # 连上了但没发请求（浏览器预连接 / 被丢）
+        self.d_err = 0      # 处理中出异常
         self.stat_fn = None        # 主题 state 回调（main 注入）
         wc = (cfg or {}).get("wifi") or {}
         ssid = wc.get("ssid", "")
@@ -222,7 +249,7 @@ class HttpBridge(Bridge):
             except Exception:
                 pass
             s.bind(("", 80))
-            s.listen(8)          # 原 2：并发 5 个连接就排队（手机轮询+点击+首屏资源）
+            s.listen(12)         # 浏览器首屏能开 6 条并发 + 轮询 + 点击，8 有时不够（SYN 被丢→重试/重置）
             s.setblocking(False)
             self.sock = s
             print("[http] listening :80")
@@ -254,144 +281,133 @@ class HttpBridge(Bridge):
             getattr(self, "boot", 0))
 
     def loop(self, now_ms):
-        # 监听 socket 掉了就重建：原来只在 __init__ 里建一次，
-        # 一旦 bind/accept 出问题整个管理页就永久失联，只能复位板子。
+        # 监听 socket 掉了就重建（原来只在 __init__ 建一次，一旦出错管理页永久失联）
         if self.sock is None:
             if now_ms - self._last_srv < 2000:
                 return
             self._last_srv = now_ms
             self._serve()
             return
-        # 20ms 节流 + 一次最多处理 4 个并发连接
-        # （浏览器会同时开 /api/state 轮询 + 点击 POST + 首屏资源；原来每帧只处理 1 个 → 明显排队卡顿）
+        # 20ms 节流 + 每轮最多处理 4 个连接
+        # （浏览器会同时开 /api/state 轮询 + 点击 POST + 首屏；原来每帧只处理 1 个 → 排队卡顿）
         if now_ms - self._last_srv < 20:
             return
         self._last_srv = now_ms
-
-        # ---- 1. 续读上一帧没收全的连接 ----
-        # 原来 recv 20ms 拿不到完整请求就当"空请求"直接 close，客户端收到
-        # "connection closed without response"，浏览器 fetch 直接失败、被页面
-        # 的 .catch 静默吞掉 → 表现就是"点了切主题没反应 / 界面不动"。
-        # 现在给 300ms 续读窗口，慢握手/分片到达也能回包。
-        keep = []
-        reqs = []
-        pend = self._pend
-        self._pend = []
-        for item in pend:
-            c = item[0]
-            dl = item[1]
-            buf = item[2]
-            buf, dead = _read_more(c, buf)
-            if b"\r\n" in buf:
-                reqs.append((c, buf))
-            elif dead or now_ms > dl:
-                try:
-                    c.close()
-                except Exception:
-                    pass
-            else:
-                keep.append((c, dl, buf))
-
-        # ---- 2. 接受新连接 ----
         for _slot in range(4):
             try:
                 r, _, _ = select.select([self.sock], [], [], 0)
             except Exception:
-                break
+                return
             if not r:
-                break
+                return
             try:
                 c, _addr = self.sock.accept()
+                self.d_acc += 1
             except OSError:
-                break
+                return
             try:
                 c.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             except Exception:
                 pass
-            buf, dead = _read_more(c, b"", 20)      # 首包最多等 20ms
-            if b"\r\n" in buf:
-                reqs.append((c, buf))
-            elif dead:
-                try:
-                    c.close()
-                except Exception:
-                    pass
-            elif len(keep) < 6:
-                keep.append((c, now_ms + 300, buf))  # 留到下一帧接着收
-            else:
-                try:
-                    c.close()
-                except Exception:
-                    pass
-        self._pend = keep
-
-        # ---- 3. 回包 ----
-        for c, req in reqs:
             try:
-                line = req.split(b"\r\n", 1)[0].decode()
-                parts = line.split(" ")
-                method = parts[0] if parts else ""
-                path = parts[1] if len(parts) > 1 else "/"
-                body = b""
-                if path == "/":
-                    body = PAGE.encode()
-                elif path == "/api/themes":
-                    body = self._themes_json()
-                elif path.startswith("/api/theme?"):
-                    tid = ""
-                    if "id=" in path:
-                        tid = path.split("id=", 1)[1].split("&")[0]
-                    if tid:
-                        # 唯一入口：改 cur + 递增 seq（页面用它判定响应新鲜度）
-                        self._set_cur(tid)
-                        self.push({"t": "theme", "id": tid})
-                        # 写请求的响应直接把权威状态带回去：页面用这一个响应定稿，
-                        # 不用再补发 GET /api/themes —— 那条"读"才是竞态来源。
-                        body = OK_JSON + ('{"ok":1,%s}' % self._ver()).encode()
-                    else:
-                        body = OK_JSON + b'{"ok":1}'
-                elif path.startswith("/api/cmd"):
-                    cmd = {"t": ""}
-                    if "?" in path:
-                        for kv in path.split("?", 1)[1].split("&"):
-                            if "=" in kv:
-                                k, v = kv.split("=", 1)
-                                if k == "k":
-                                    cmd["t"] = v
-                                else:
-                                    cmd[k] = v
-                    if cmd["t"]:
-                        self.push(cmd)
-                    body = OK_JSON + b'{"ok":1}'
-                elif path == "/api/state":
-                    body = self._state_json()
-                elif path == "/api/feed":
-                    self.push({"t": "feed"})
-                    body = OK_JSON + b'{"ok":1}'
-                elif path.startswith("/api/add"):
-                    kind = "fish"
-                    if "=" in path:
-                        kind = path.split("=", 1)[1]
-                    self.push({"t": "add", "kind": kind})
-                    body = OK_JSON + b'{"ok":1}'
-                elif path == "/api/reset":
-                    self.push({"t": "reset"})
-                    body = OK_JSON + b'{"ok":1}'
-                elif path == "/api/snap":
-                    self.push({"t": "snap"})
-                    body = OK_JSON + b'{"ok":1}'
+                c.settimeout(0.04)      # 40ms 等首包（20ms 在 WiFi 抖动下偶尔不够）
+                req = c.recv(768)
+            except Exception:
+                req = None
+            if not req:
+                # 拿不到请求头就关掉。浏览器发来的"预连接"（只建连不发数据）也走这里，
+                # 所以不能挂起来等 —— 那样会占住连接槽（上一版就是这么把页面搞卡的）。
+                self.d_empty += 1
+                try:
+                    c.close()
+                except Exception:
+                    pass
+                continue
+            self._handle(c, req)
+
+    def _handle(self, c, req):
+        """解析一条请求并回包（带回 Content-Length，写全，再关）"""
+        try:
+            line = req.split(b"\r\n", 1)[0].decode()
+            parts = line.split(" ")
+            path = parts[1] if len(parts) > 1 else "/"
+            body = b""
+            if path == "/":
+                body = _resp(b"text/html; charset=utf-8", _PAGE_B)
+            elif path == "/api/themes":
+                body = _resp(b"application/json", self._themes_json())
+            elif path.startswith("/api/theme?"):
+                tid = ""
+                if "id=" in path:
+                    tid = path.split("id=", 1)[1].split("&")[0]
+                if tid:
+                    # 唯一入口：改 cur + 递增 seq（页面用它判定响应新鲜度）
+                    self._set_cur(tid)
+                    self.push({"t": "theme", "id": tid})
+                    # 写请求的响应直接把权威状态带回去：页面用这一个响应定稿，
+                    # 不用再补发 GET /api/themes —— 那条"读"才是竞态来源。
+                    body = _resp(b"application/json",
+                                 ('{"ok":1,%s}' % self._ver()).encode())
                 else:
-                    body = NOTFOUND.encode()
-                if isinstance(body, str):
-                    body = body.encode()
-                c.send(body)
+                    body = _resp(b"application/json", b'{"ok":1}')
+            elif path.startswith("/api/cmd"):
+                cmd = {"t": ""}
+                if "?" in path:
+                    for kv in path.split("?", 1)[1].split("&"):
+                        if "=" in kv:
+                            k, v = kv.split("=", 1)
+                            if k == "k":
+                                cmd["t"] = v
+                            else:
+                                cmd[k] = v
+                if cmd["t"]:
+                    self.push(cmd)
+                body = _resp(b"application/json", b'{"ok":1}')
+            elif path == "/api/state":
+                body = _resp(b"application/json", self._state_json())
+            elif path == "/api/feed":
+                self.push({"t": "feed"})
+                body = _resp(b"application/json", b'{"ok":1}')
+            elif path.startswith("/api/add"):
+                kind = "fish"
+                if "=" in path:
+                    kind = path.split("=", 1)[1]
+                self.push({"t": "add", "kind": kind})
+                body = _resp(b"application/json", b'{"ok":1}')
+            elif path == "/api/reset":
+                self.push({"t": "reset"})
+                body = _resp(b"application/json", b'{"ok":1}')
+            elif path == "/api/diag":
+                body = _resp(b"application/json",
+                             ('{"acc":%d,"ok":%d,"empty":%d,"err":%d,"seq":%d,"cur":"%s"}'
+                              % (self.d_acc, self.d_ok, self.d_empty, self.d_err,
+                                 self.seq, getattr(self, "cur_theme", ""))).encode())
+            elif path == "/api/snap":
+                self.push({"t": "snap"})
+                body = _resp(b"application/json", b'{"ok":1}')
+            else:
+                body = HDR_404
+            _send_all(c, body)
+            # 关之前必须把接收缓冲读空：socket 里还有未读数据就 close，
+            # 协议栈会发 RST（"远程主机强迫关闭了一个现有的连接"），
+            # 浏览器会把已经收到的响应判为中断 → fetch 失败、页面卡在"连接中…"。
+            # 请求头有时会分两个 TCP 段到达，我们只读了第一段就回包，剩下的就会触发 RST。
+            try:
+                c.setblocking(False)
+                for _ in range(4):
+                    if not c.recv(512):
+                        break
             except Exception:
                 pass
-            finally:
-                try:
-                    c.close()
-                except Exception:
-                    pass
+            _sleep_ms(2)        # 给 lwIP 一点时间发完最后一段 FIN
+            self.d_ok += 1
+        except Exception:
+            self.d_err += 1
+        finally:
+            try:
+                c.close()
+            except Exception:
+                pass
 
     def _themes_json(self):
         """返回主题列表 + 当前主题 + 每个主题的 actions（预拼好 /api/cmd URL，页面直接 post）
@@ -403,7 +419,7 @@ class HttpBridge(Bridge):
         cache = getattr(self, "_tc_json", None)
         key = (cur, getattr(self, "seq", 0), getattr(self, "boot", 0))
         if cache is not None and cache[0] == key:
-            return STAT_JSON + cache[1]
+            return cache[1]
         root = getattr(self, "themes_root", None)
         items = []
         if root:
@@ -435,7 +451,7 @@ class HttpBridge(Bridge):
         js = '{%s,"themes":[%s]}' % (self._ver(), ",".join(parts))
         enc = js.encode()
         self._tc_json = (key, enc)
-        return STAT_JSON + enc
+        return enc
 
     def _state_json(self):
         st = {"count": 0, "food": 0, "coral": 0, "rssi": self.rssi}
@@ -445,6 +461,6 @@ class HttpBridge(Bridge):
                 st.update(d or {})
             except Exception:
                 pass
-        return STAT_JSON + ('{"count":%d,"coral":%d,"food":%d,"rssi":%d}' %
-                            (st.get("count", 0), st.get("coral", 0),
-                             st.get("food", 0), self.rssi)).encode()
+        return ('{"count":%d,"coral":%d,"food":%d,"rssi":%d}' %
+                (st.get("count", 0), st.get("coral", 0),
+                 st.get("food", 0), self.rssi)).encode()
