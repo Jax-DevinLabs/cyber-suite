@@ -115,6 +115,39 @@ def main():
                 ok = resp.status == 200 and len(resp.read()) > 0
             check("操作按钮 %s 能通" % u, ok)
 
+    # ---------- 6b. 冬季：召唤/送走圣诞老人（动态按钮） ----------
+    ids = [x["id"] for x in d["themes"]]
+    if "winter" in ids:
+        def wacts():
+            req("/api/theme?id=winter", "POST")
+            _, dd, _, _ = get_json("/api/themes")
+            w = [x for x in dd["themes"] if x["id"] == "winter"][0]
+            return w["actions"]
+
+        def post_act(a):
+            ts = int(time.time() * 1000)
+            r = urllib.request.Request(BASE + a["url"] + "&_=%d" % ts,
+                                       method="POST", data=b"")
+            with urllib.request.urlopen(r, timeout=6) as resp:
+                return resp.status == 200
+
+        # 先点一次送走（如果当前是已召唤状态），保证从"未召唤"起测
+        a0 = wacts()
+        for a in a0:
+            if "送走" in a["label"]:
+                post_act(a)
+        l0 = [a["label"] for a in wacts()]
+        check("冬季未召唤时只有「召唤圣诞老人」",
+              any("召唤" in s for s in l0) and not any("送走" in s for s in l0), str(l0))
+        post_act([a for a in wacts() if "召唤" in a["label"]][0])
+        l1 = [a["label"] for a in wacts()]
+        check("点召唤后按钮变成「送走圣诞老人」",
+              any("送走" in s for s in l1) and not any("召唤" in s for s in l1), str(l1))
+        post_act([a for a in wacts() if "送走" in a["label"]][0])
+        l2 = [a["label"] for a in wacts()]
+        check("点送走后按钮变回「召唤圣诞老人」",
+              any("召唤" in s for s in l2) and not any("送走" in s for s in l2), str(l2))
+
     # ---------- 7. 诊断 ----------
     st, g, _, _ = get_json("/api/diag")
     check("diag 可读", st == 200 and "acc" in g, json.dumps(g))

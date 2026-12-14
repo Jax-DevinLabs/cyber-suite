@@ -68,18 +68,30 @@ def main():
         return
 
     fail = []
+    # 注意：mpremote 的 fs cp 一次只能传一个文件（多写几个会被当成"多源→目录"）。
+    # 所以还是逐个传；一次 connect 大约 1.5s + 传文件，31 个文件约 2 分钟。
     for src, dst in items:
         if src == "/mkdir#":
-            subprocess.run([sys.executable, "-m", "mpremote", "connect", a.com,
-                            "fs", "mkdir", dst], capture_output=True, text=True)
+            try:
+                subprocess.run([sys.executable, "-m", "mpremote", "connect", a.com,
+                                "fs", "mkdir", dst], capture_output=True, text=True,
+                               errors="replace", timeout=60)
+            except Exception:
+                pass
             continue
-        r = subprocess.run([sys.executable, "-m", "mpremote", "connect", a.com,
-                            "fs", "cp", src, dst], capture_output=True, text=True)
-        out = (r.stdout + r.stderr)
-        ok = ("cp" in out) or ("Up to date" in out)
+        try:
+            r = subprocess.run([sys.executable, "-m", "mpremote", "connect", a.com,
+                                "fs", "cp", src, dst], capture_output=True, text=True,
+                               errors="replace", timeout=60)
+        except subprocess.TimeoutExpired:
+            print("FAIL " + dst + "  (timeout)")
+            fail.append((dst, "timeout"))
+            continue
+        out = (r.stdout or "") + (r.stderr or "")
+        ok = (r.returncode == 0) and (("cp " + src) in out or src in out or "Up to date" in out)
+        print(("OK   " if ok else "FAIL ") + dst)
         if not ok:
             fail.append((dst, out.strip()[-120:]))
-        print(("OK   " if ok else "FAIL ") + dst)
 
     if fail:
         print("\n%d 项失败：" % len(fail))
@@ -90,10 +102,15 @@ def main():
 
     if not a.no_reset:
         time.sleep(1)
-        subprocess.run([sys.executable, "-m", "mpremote", "connect", a.com,
-                        "exec", "import machine; machine.reset()"],
-                       capture_output=True, text=True)
-        print("已软复位，板子启动新代码")
+        # 用 soft-reset（Ctrl-D 软重启）而不是 exec machine.reset()：
+        # 后者在板子重启后等不到回应，会把整个脚本吊死
+        try:
+            subprocess.run([sys.executable, "-m", "mpremote", "connect", a.com,
+                            "soft-reset"], capture_output=True, text=True,
+                           errors="replace", timeout=60)
+            print("已软复位，板子启动新代码")
+        except Exception as e:
+            print("软复位命令没返回（板子一般已经重启）:", repr(e)[:80])
 
 
 if __name__ == "__main__":

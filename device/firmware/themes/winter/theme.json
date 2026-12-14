@@ -2,18 +2,17 @@
   "id": "winter",
   "name": "冬季圣诞",
   "name_en": "Winter Christmas",
-  "ver": "1.0.0",
+  "ver": "1.1.0",
   "author": "cyber-suite",
-  "desc": "黑底飘雪，霓虹圣诞树亮起彩球，圣诞老人驾雪橇不时掠过天空。",
+  "desc": "黑底零星小雪，霓虹圣诞树亮起彩球，雪人守在树旁；点「召唤圣诞老人」才出场——从雪线后走出来，麋鹿奔跑着拉雪橇斜着盘旋升起。",
   "tags": ["节日", "圣诞", "冬季"],
   "params": [
-    {"k": "snow", "label": "雪花数量", "type": "int", "min": 20, "max": 90, "def": 55},
-    {"k": "wind", "label": "风力", "type": "int", "min": 0, "max": 3, "def": 1},
-    {"k": "santa", "label": "圣诞老人", "type": "bool", "def": 1}
+    {"k": "snow", "label": "雪花数量", "type": "int", "min": 10, "max": 46, "def": 26},
+    {"k": "wind", "label": "风力", "type": "int", "min": 0, "max": 3, "def": 1}
   ],
   "actions": [
-    {"k": "shake", "label": "摇一摇（暴雪）", "icon": "snow"},
-    {"k": "santa", "label": "召唤圣诞老人", "icon": "santa"}
+    {"k": "shake", "label": "摇一摇（大雪）", "icon": "snow"},
+    {"k": "summon", "label": "召唤圣诞老人", "icon": "santa"}
   ],
   "events": [],
   "preview": {"accent": "#7cd6ff", "bg": "#000000"}

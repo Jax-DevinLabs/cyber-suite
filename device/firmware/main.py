@@ -114,6 +114,15 @@ def run_theme(cv, disp, bridge, root, tid, saved, fps=FPS):
         bridge.stat_fn = theme.state
     except Exception:
         pass
+    # 主题可选的 actions()：管理页按钮跟着主题状态变（如「召唤」↔「送走」）
+    try:
+        bridge.act_fn = getattr(theme, "actions", None)
+    except Exception:
+        pass
+    try:
+        bridge._tc_json = None
+    except Exception:
+        pass
 
     period = max(1, int(1000 // fps))
     last = time.ticks_ms()
@@ -133,12 +142,14 @@ def run_theme(cv, disp, bridge, root, tid, saved, fps=FPS):
         # return，会把队列里后面的指令整条丢掉 → 板子停在前一个主题，网页
         # 按板子回报的主题高亮，看起来就是"自己乱切 / 又跳回去"。
         nid = None
+        _cmd_done = False
         for cmd in bridge.poll():
             t = cmd.get("t")
             if t == "theme":
                 if cmd.get("id"):
                     nid = cmd.get("id")         # 覆盖式记录，只有最后一跳算数
                 continue
+            _cmd_done = True
             if t == "cfg":
                 changes = cmd.get("p") or {}
                 touched = False
@@ -164,10 +175,20 @@ def run_theme(cv, disp, bridge, root, tid, saved, fps=FPS):
                     theme.command(cmd)
                 except Exception:
                     pass
+        if _cmd_done:
+            # 指令可能改变了操作按钮（召唤/送走），让主题列表缓存失效、下次请求重算
+            try:
+                bridge._tc_json = None
+            except Exception:
+                pass
 
         if nid and nid != tid:
             try:
                 theme.teardown()
+            except Exception:
+                pass
+            try:
+                bridge.act_fn = None
             except Exception:
                 pass
             del theme
@@ -223,8 +244,10 @@ def run_theme(cv, disp, bridge, root, tid, saved, fps=FPS):
             theme.update(dt)
 
             # ---- 3. 绘制 ----
-            if not getattr(theme, "custom_show", False):
-                cv.clear()      # 自管推屏的主题（neon）不需要 cv.buf，跳过清屏省时省内存
+            # custom_show（neon）自管推屏，不需要 cv.buf；
+            # no_clear（halloween：每帧整帧还原预渲染背景缓冲）自己会覆盖全屏，省一次 8ms 清屏
+            if not getattr(theme, "custom_show", False) and not getattr(theme, "no_clear", False):
+                cv.clear()
             theme.draw(cv)
             _err[0] = 0         # 连续错误计数清零（偶发错一帧不算坏）
         except Exception as e:

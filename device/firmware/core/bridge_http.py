@@ -59,7 +59,7 @@ function tap(el,u,tip){
   if(el._busy)return; el._busy=1;
   el.style.opacity='0.55';
   if(tip)flash(tip);
-  fetch(u+'&_='+Date.now(),{method:'POST',cache:'no-store'}).then(function(r){return r.json()}).then(function(){refresh()}).catch(function(){}).then(function(){setTimeout(function(){el._busy=0;el.style.opacity='1'},140)})
+  fetch(u+'&_='+Date.now(),{method:'POST',cache:'no-store'}).then(function(r){return r.json()}).then(function(){refresh();loadThemes()}).catch(function(){}).then(function(){setTimeout(function(){el._busy=0;el.style.opacity='1'},140)})
 }
 // 状态序号判定：板子每次切主题 seq+1，页面只认"不小于已见"的那份。
 // 读请求就算抢在写请求前面到板子，带回的旧 seq 也会被这里丢掉 —— 竞态被消除，
@@ -200,6 +200,7 @@ class HttpBridge(Bridge):
         self.d_empty = 0    # 连上了但没发请求（浏览器预连接 / 被丢）
         self.d_err = 0      # 处理中出异常
         self.stat_fn = None        # 主题 state 回调（main 注入）
+        self.act_fn = None         # 当前主题的 actions() 回调（拿不到就用 theme.json 的静态列表）
         wc = (cfg or {}).get("wifi") or {}
         ssid = wc.get("ssid", "")
         pwd = wc.get("pass", "")
@@ -433,7 +434,16 @@ class HttpBridge(Bridge):
                 from core import themes as TH
                 for m in TH.list_all(root):
                     acts = []
-                    for a in (m.get("actions") or []):
+                    src_acts = m.get("actions") or []
+                    # 当前主题可以按自己的状态返回动态按钮（如「召唤/送走圣诞老人」二选一）
+                    if m["id"] == cur:
+                        _fn = getattr(self, "act_fn", None)
+                        if _fn is not None:
+                            try:
+                                src_acts = _fn()
+                            except Exception:
+                                pass
+                    for a in src_acts:
                         q = "k=" + str(a.get("k", ""))
                         args = a.get("args") or {}
                         for kk in args:
