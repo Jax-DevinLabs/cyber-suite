@@ -808,11 +808,18 @@ class Theme:
         elif target > 222.0:
             target = 222.0
         d = target - self.child_x
+        ad = d if d >= 0 else -d
+        if ad < 40.0:
+            cap = 1.5          # 正常跟走
+        elif ad < 80.0:
+            cap = 2.6          # 小跑
+        else:
+            cap = 3.8          # 为了绕到另一侧，冲刺（缩短从狮被后面钻过去的时间）
         step = d * 0.065
-        if step > 1.5:
-            step = 1.5
-        elif step < -1.5:
-            step = -1.5
+        if step > cap:
+            step = cap
+        elif step < -cap:
+            step = -cap
         self.child_x += step * k
         if d > 0.6 and self.child_dir < 0:
             self.child_dir = 1
@@ -930,8 +937,16 @@ class Theme:
             lpy = iy
 
         # 地面角色（在烟花之前层，画在最上面）
-        self._draw_lion(cv)
-        self._draw_child(cv)
+        # 小朋友要绕到狮子另一侧时会"穿过"狮身 —— 近身时改成先画，看起来是从狮被后面钻过去
+        cdx = self.child_x - self.lion_x
+        if cdx < 0:
+            cdx = -cdx
+        if cdx < 34.0:
+            self._draw_child(cv)
+            self._draw_lion(cv)
+        else:
+            self._draw_lion(cv)
+            self._draw_child(cv)
 
     # ---------------- 造型精灵（setup 预渲染一次，每帧透明贴图） ----------------
     def _build_sprites(self):
