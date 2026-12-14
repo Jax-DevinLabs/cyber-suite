@@ -472,7 +472,15 @@ canvas#screen{width:480px;height:480px;display:block;image-rendering:pixelated;b
 #refimg{width:100%;border-radius:8px;display:none;border:1px solid #1b2e42}
 .log{font-family:ui-monospace,Consolas,monospace;font-size:11px;color:#7e97ab;white-space:pre-wrap;max-height:130px;overflow:auto}
 .themebar{display:flex;gap:8px;flex-wrap:wrap}
+.pure header,.pure .right,.pure .acts,.pure .row,.pure .stat{display:none!important}
+.pure .wrap{display:block;text-align:center}
+.pure .screen-box{border:0;box-shadow:none;background:#000;padding:0;display:inline-block}
+.pure canvas#screen{width:min(92vmin,900px);height:min(92vmin,900px);border-radius:0}
+.pure .badge{top:8px;left:8px;font-size:14px;padding:6px 12px}
+.exitpure{display:none;position:fixed;top:12px;right:12px;z-index:9}
+.pure .exitpure{display:inline-block}
 </style></head><body>
+<span class="pill warn exitpure" onclick="pureView()">退出纯净画面 (Esc)</span>
 <header>
   <h1>赛博设备 · 预览台</h1>
   <div class="themebar" id="themes"></div>
@@ -482,6 +490,9 @@ canvas#screen{width:480px;height:480px;display:block;image-rendering:pixelated;b
   <span class="pill" onclick="reloadTheme()">热重载</span>
   <span class="pill" onclick="savePng()">存 PNG</span>
   <span class="pill" onclick="saveGif()">录 GIF</span>
+  <span class="pill" id="recsq" onclick="startRec(1080,1080,false)">录屏 1:1</span>
+  <span class="pill" id="recvs" onclick="startRec(1080,1920,true)">录屏 9:16</span>
+  <span class="pill" onclick="pureView()">纯净画面</span>
   <span class="pill warn" id="syncbtn" onclick="syncBoard()">同步到板子</span>
 </header>
 <div class="wrap">
@@ -544,7 +555,7 @@ async function frameLoop(){
       busy=false;
     }
   }
-  setTimeout(frameLoop, mode=='local'?28:110);
+  setTimeout(frameLoop, mode=='local'?28:30);
 }
 function badge(t){document.getElementById('badge').textContent=t;}
 function setMode(m){
@@ -607,6 +618,56 @@ function setParam(k,v){
 function reloadTheme(){ fetch('/reload',{method:'POST'}).then(poll); }
 function savePng(){ window.open('/shot.png?t='+Date.now(),'_blank'); }
 function saveGif(){ badge('录制中…'); fetch('/shot.gif?t='+Date.now()).then(function(r){if(!r.ok)throw 0; return r.blob()}).then(function(b){badge('本地 · 实时'); var u=URL.createObjectURL(b); var a=document.createElement('a'); a.href=u; a.download='preview.gif'; a.click(); setTimeout(function(){URL.revokeObjectURL(u)},4000)}).catch(function(){badge('录制失败')}); }
+var rec=null, recChunks=[], recOut=null, recCtx=null, recPumpId=0, recT0=0, recTimer=null;
+function pureView(){ document.body.classList.toggle('pure'); }
+document.addEventListener('keydown',function(e){ if(e.key=='Escape' && document.body.classList.contains('pure')) pureView(); });
+function pad2(n){ return n<10?'0'+n:''+n; }
+function startRec(w,h,vertical){
+  if(rec){ rec.stop(); return; }
+  if(!window.MediaRecorder || !cv.captureStream){ badge('浏览器不支持录屏，请用 Chrome/Edge'); return; }
+  recOut=document.createElement('canvas'); recOut.width=w; recOut.height=h;
+  recCtx=recOut.getContext('2d'); recCtx.imageSmoothingEnabled=false;
+  recCtx.fillStyle='#05080f'; recCtx.fillRect(0,0,w,h);
+  function drawFrame(){
+    if(!rec) return;
+    var y=vertical?((h-w)>>1):0;
+    recCtx.fillStyle='#05080f'; recCtx.fillRect(0,y,w,w);
+    recCtx.imageSmoothingEnabled=false;
+    recCtx.drawImage(cv,0,0,240,240,0,y,w,w);
+    recPumpId=requestAnimationFrame(drawFrame);
+  }
+  var mime='video/webm';
+  if(MediaRecorder.isTypeSupported('video/webm;codecs=vp9')) mime='video/webm;codecs=vp9';
+  else if(MediaRecorder.isTypeSupported('video/webm;codecs=vp8')) mime='video/webm;codecs=vp8';
+  rec=new MediaRecorder(recOut.captureStream(30),{mimeType:mime,videoBitsPerSecond:6000000});
+  recChunks=[];
+  rec.ondataavailable=function(e){ if(e.data.size>0) recChunks.push(e.data); };
+  rec.onstop=function(){
+    cancelAnimationFrame(recPumpId);
+    clearInterval(recTimer);
+    document.getElementById('recsq').textContent='录屏 1:1';
+    document.getElementById('recvs').textContent='录屏 9:16';
+    if(!recChunks.length){ badge('录制失败'); return; }
+    var b=new Blob(recChunks,{type:'video/webm'});
+    var u=URL.createObjectURL(b), a=document.createElement('a');
+    var d=new Date();
+    a.href=u; a.download='fireworks_'+d.getFullYear()+pad2(d.getMonth()+1)+pad2(d.getDate())+'_'+pad2(d.getHours())+pad2(d.getMinutes())+pad2(d.getSeconds())+'.webm';
+    a.click(); setTimeout(function(){URL.revokeObjectURL(u)},8000);
+    badge('已保存 '+Math.round(b.size/1024)+'KB · 用脚本转 MP4');
+    rec=null;
+  };
+  rec.start(200);
+  drawFrame();
+  recT0=Date.now();
+  recTimer=setInterval(function(){
+    if(!rec) return;
+    var s=Math.floor((Date.now()-recT0)/1000);
+    var t='停止 '+pad2(Math.floor(s/60))+':'+pad2(s%60);
+    document.getElementById('recsq').textContent=t;
+    document.getElementById('recvs').textContent=t;
+  },500);
+  badge('录制中 · '+(vertical?'1080×1920 竖屏':'1080×1080')+' · 点停止保存');
+}
 function syncBoard(){
   var b=document.getElementById('syncbtn'); if(b.dataset.busy) return; b.dataset.busy='1';
   var log=document.getElementById('d_log'); log.textContent='同步中（约 1~2 分钟，请勿断电）…';

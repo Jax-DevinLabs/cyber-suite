@@ -69,6 +69,16 @@ python device\preview_studio.py --theme fireworks --no-browser --port 8765
 python scripts\snapshot_theme.py --theme fireworks --frames 80 --gif out\fireworks.gif
 ```
 
+**电脑端一个页面搞定排查 + 录屏（不需要动板载代码）**：打开 `http://127.0.0.1:8765`，
+左边是画面、右边是真机状态/绘制预算，顶部可切主题、点操作按钮、改参数、一键同步板子。
+- 「本地渲染」= 电脑按同一份主题代码实时画（30fps），用来快速迭代造型；
+- 「真机画面」= 走板子已有的 `GET /api/frame` 拉真实帧。注意：板子发一帧 115KB 要 ~220ms，
+  所以真机画面约 4fps，够排查"现在板上到底是什么样"，但不够做视频；
+- 「录屏 1:1 / 9:16」= 用浏览器 MediaRecorder 把画布录成 1080×1080 或 1080×1920 WebM
+  （Chrome/Edge，点一下开始、再点一下停止并下载）；「纯净画面」隐藏所有面板，Esc 退出。
+  做抖音引流视频建议用**本地渲染**录制（30fps、画面干净），再转 MP4：
+  `python scripts\webm_to_mp4.py 下载的.webm 输出.mp4`（可选 `--music 背景音乐.mp3`，复用 imageio-ffmpeg 自带 ffmpeg，不用装系统依赖）。
+
 烧录到板子：把 `device/firmware/` 下全部内容传到板子根目录，复位即可。
 详见 `device/docs/烧录与接线.md`。
 
