@@ -22,7 +22,9 @@ try:
 
     @micropython.viper
     def _fast_line(buf, bw: int, bh: int, x0: int, y0: int, x1: int, y1: int, c: int):
-        p = ptr16(buf)
+        # buf 是 RGB565 大端字节序（高字节在前）；ESP32 是小端，用 ptr16 写会高低字节颠倒
+        # （红色 0xFA08 变 0x08FA → 显示成蓝色）。所以必须 ptr8 按 hi/lo 两字节写。
+        p = ptr8(buf)
         hi = (c >> 8) & 0xFF
         lo = c & 0xFF
         if x0 < 0: x0 = 0
@@ -42,7 +44,9 @@ try:
         err = adx - ady
         x = x0; y = y0
         while True:
-            p[y * bw + x] = c
+            i = (y * bw + x) << 1
+            p[i] = hi
+            p[i + 1] = lo
             if x == x1 and y == y1:
                 break
             e2 = err * 2

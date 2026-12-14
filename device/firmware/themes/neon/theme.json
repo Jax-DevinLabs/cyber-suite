@@ -14,6 +14,7 @@
     {"k": "add", "label": "🦀 螃蟹", "args": {"kind": "crab"}},
     {"k": "add", "label": "⭐ 海星", "args": {"kind": "star"}},
     {"k": "add", "label": "🐴 海马", "args": {"kind": "seahorse"}},
+    {"k": "add", "label": "🐟 鳐鱼", "args": {"kind": "ray"}},
     {"k": "add", "label": "🪸 珊瑚", "args": {"kind": "coral"}},
     {"k": "reset", "label": "重置生物", "style": "danger"}
   ],

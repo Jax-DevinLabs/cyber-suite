@@ -69,9 +69,9 @@ for _i in range(21):
     CRAB_BODY.append((round(10.5 * math.cos(_a), 2), round(5.5 * math.sin(_a), 2)))
 CRAB_EYE_STALKS = [((-3.5, -5), (-3.5, -8.5)), ((3.5, -5), (3.5, -8.5))]
 CRAB_EYE_POS = [(-3.5, -9), (3.5, -9)]
-# 4 条腿：从甲壳两侧向外下伸（左右各 2 条，清晰分开）
-CRAB_LEGS = [((-9, 1), (-12.5, 5)), ((-8, 3.5), (-10.5, 7)),
-             ((8, 3.5), (10.5, 7)), ((9, 1), (12.5, 5))]
+# 4 条腿：从甲壳两侧向外下伸（腿尖到 +9，贴住精灵底边不悬空）
+CRAB_LEGS = [((-9, 1), (-12.5, 6)), ((-8, 3.5), (-10.5, 9)),
+             ((8, 3.5), (10.5, 9)), ((9, 1), (12.5, 6))]
 # 2 只大钳：上臂 + 明显张开的钳口（V 形）
 CRAB_CLAWS = [((9.5, -2), (13, -5)), ((-9.5, -2), (-13, -5))]
 CRAB_CLAW_JAWS = [((13, -5), (15.5, -6.5)), ((13, -5), (15, -2.5)),
@@ -87,6 +87,16 @@ for i in range(10):
     a = -math.pi / 2 + i * math.pi / 5
     r = 2.6 if i % 2 == 0 else 1
     STAR_IN.append((round(math.cos(a) * r, 2), round(math.sin(a) * r, 2)))
+
+# 鳐鱼（头朝右，宽三角翼 + 细长尾；比普通鱼略大）
+RAY_BODY = (
+    quad((13, 0), (4, -10), (-3, -13), 5) +       # 头 → 上翼尖（宽三角）
+    quad((-3, -13), (-8, -8), (-10, 0), 4) +      # 上翼尖 → 尾根
+    quad((-10, 0), (-8, 8), (-3, 13), 4) +        # 尾根 → 下翼尖
+    quad((-3, 13), (4, 10), (13, 0), 5)           # 下翼尖 → 头
+)
+RAY_TAIL = [(-10, 0), (-14, 0.6), (-18, 1.2), (-22, 1.8)]   # 细长尾
+RAY_EYES = [(8.5, -2.4), (8.5, 2.4)]                        # 双眼（左右对称）
 
 # 海马（完整连续线条；短粗吻 / 圆头带冠 / 细颈 / 粗壮弓背 / 鼓腹 / 紧卷尾，直立）
 SEAHORSE_MAIN = (
@@ -112,11 +122,12 @@ SEAHORSE_SPINES = [((3, -5), (5.5, -7)), ((4, 0), (6.5, -2)), ((3.5, 5), (5.5, 3
 # ---------- 色板（RGB565） ----------
 COLORS = {
     "fish": [rgb(94, 143, 232), rgb(240, 122, 184), rgb(245, 210, 74), rgb(95, 217, 122), rgb(249, 160, 63)],
-    "jelly": rgb(185, 140, 232),
+    "jelly": [rgb(185, 140, 232), rgb(110, 225, 240), rgb(250, 150, 205)],   # 水母 3 色：紫/青/粉（添加时选未用色）
     "crab": rgb(235, 62, 62),   # 红色线条
     "star": rgb(240, 122, 184),
     "seahorse": rgb(249, 160, 63),
     "snail": rgb(249, 160, 63),
+    "ray": rgb(120, 200, 255),   # 鳐鱼：青蓝
 }
 
 # ---------- 渲染参数 ----------
@@ -180,6 +191,12 @@ def lines_for(kind, phase):
                 [([a, b], 0) for a, b in jaws])
     if kind == "star":
         return [(STAR_OUT, 1), (STAR_IN, 1)]
+    if kind == "ray":
+        # 鳐鱼：胸鳍上下扇动（翼尖动得多、中心不动）+ 尾巴轻摆
+        flap = math.sin(phase * math.pi / 2) * 2.8
+        body = [(x, y + flap * (abs(y) / 13.0)) for x, y in RAY_BODY]
+        tail = [(x, y + math.sin(phase * math.pi / 2 + 1.2) * 1.6) for x, y in RAY_TAIL]
+        return [(body, 1), (tail, 0)]
     if kind == "seahorse":
         # 相位动作：身体起伏 + 卷尾摆动 + 背鳍波动（6 相位各有明显不同姿态）
         bob = math.sin(phase * math.pi / 2) * 2.2         # 身体上下起伏
@@ -274,6 +291,10 @@ def render_sprite(name, phase, mirror, color, mouth=False, tilt=0.0):
             x = CX + ex * mirror
             d.ellipse([x - 1.2, CY + ey - 1.2, x + 1.2, CY + ey + 1.2], fill=(r, g, b, 255))
     else:
+        if kind == "ray":
+            for ex, ey in RAY_EYES:
+                x = CX + ex * mirror
+                d.ellipse([x - 1.1, CY + ey - 1.1, x + 1.1, CY + ey + 1.1], fill=(255, 255, 255, 255))
         eye_pos = {"seahorse": (2, -13), "star": (1, -1)}
         if kind in eye_pos:
             ex, ey = eye_pos[kind]
@@ -306,12 +327,15 @@ def main():
     ROOT = _ROOT
     blob = bytearray()
     index = {}
-    for kind in ("fish", "jelly", "crab", "star", "seahorse", "snail"):
+    for kind in ("fish", "jelly", "crab", "star", "seahorse", "snail", "ray"):
         col = COLORS[kind]
         variants = []
         if kind == "fish":
             for c in COLORS["fish"]:
                 variants.append(("%s_%d" % (kind, COLORS["fish"].index(c)), c))
+        elif kind == "jelly":
+            for i, c in enumerate(COLORS["jelly"]):     # 水母 3 色版本
+                variants.append(("%s_%d" % (kind, i), c))
         else:
             variants.append((kind, col))
         for name, c in variants:

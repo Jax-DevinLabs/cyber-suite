@@ -106,7 +106,7 @@ class Fish:
         self.kind = kind                      # fish_0 / jelly / crab / star / seahorse
         self.idx = idx
         self.x = float(x); self.y = float(y)
-        self.motion = 1 if kind == "jelly" else (2 if kind in ("crab", "star", "snail") else (3 if kind == "seahorse" else 0))
+        self.motion = 1 if kind.startswith("jelly") else (2 if kind in ("crab", "star", "snail") else (3 if kind == "seahorse" else (4 if kind == "ray" else 0)))
         self.phase = random.uniform(0, PHASES)
         self.speed = random.uniform(3.2, 7.2) if self.motion == 0 else random.uniform(1.6, 4)
         self.dir = 1 if random.random() < 0.5 else -1
@@ -157,6 +157,18 @@ class Fish:
             # 海马：直立姿态，垂直上下浮动 + 水平漂移（不倾斜、不追食）
             self.y += math.sin(tm * 0.9 + self.phase) * 2.2 * dt * 8
             self.x += math.sin(tm * 0.35 + self.phase * 1.7) * 0.7 * dt * 8
+        elif self.motion == 4:
+            # 鳐鱼：平滑滑翔（缓慢上下起伏 + 匀速水平巡游，不追食不倾斜）
+            self.y += math.sin(tm * 0.7 + self.phase) * 1.6 * dt * 8
+            self.x += self.dir * self.speed * 0.55 * dt * 8
+            if self.x < 34:
+                self.x = 34; self.dir = 1
+            elif self.x > W - 34:
+                self.x = W - 34; self.dir = -1
+            if self.y < 46:
+                self.y = 46
+            elif self.y > 162:
+                self.y = 162
         else:
             best = None; bd = 1000.0
             for fd in FOODS:
@@ -390,10 +402,10 @@ class Theme:
         self.corals = [{"x": 70, "type": 0}, {"x": 205, "type": 1}]
         self.fish = []
         global _FISH_LIST
-        # 与网页 conf 完全一致（480x360 逻辑 → 240x240 屏幕）
-        kinds = ["fish_0", "fish_1", "fish_2", "jelly", "seahorse", "star", "crab", "fish_3"]
+        # 初始生物：3 条鱼（颜色不重复）+ 2 只水母（不同色）+ 海马/海星/螃蟹
+        kinds = ["fish_0", "fish_1", "fish_2", "jelly_0", "jelly_1", "seahorse", "star", "crab", "ray"]
         conf = [(55, 55), (150, 45), (120, 110), (165, 95),
-                (75, 150), (190, 178), (115, 196), (210, 70)]
+                (85, 120), (75, 150), (190, 178), (115, 196), (45, 75)]
         for i, k in enumerate(kinds):
             self.fish.append(Fish(k, conf[i][0], conf[i][1], i))
         _FISH_LIST = self.fish
@@ -566,8 +578,30 @@ class Theme:
                 self.bake_bottom()
                 return
             if kind == "fish":
-                kind = "fish_%d" % random.randint(0, 4)
-            elif kind not in ("jelly", "crab", "star", "seahorse", "snail"):
+                # 鱼最多 3 条，且颜色互不相同（从 5 色里挑未用的）
+                used = []
+                for f in self.fish:
+                    if f.kind.startswith("fish_"):
+                        used.append(int(f.kind[5:]))
+                if len(used) >= 3:
+                    return
+                avail = [i for i in range(5) if i not in used]
+                if not avail:
+                    return
+                kind = "fish_%d" % random.choice(avail)
+            elif kind == "jelly":
+                # 水母最多 3 只，颜色互不相同
+                used = []
+                for f in self.fish:
+                    if f.kind.startswith("jelly_"):
+                        used.append(int(f.kind[6:]))
+                if len(used) >= 3:
+                    return
+                avail = [i for i in range(3) if i not in used]
+                if not avail:
+                    return
+                kind = "jelly_%d" % random.choice(avail)
+            elif kind not in ("crab", "star", "seahorse", "snail", "ray"):
                 return
             if len(self.fish) >= 16:
                 return
