@@ -17,6 +17,17 @@ try:
 except Exception:
     _fast_blit_alpha = None
 
+
+def quad(p0, p1, p2, n=4):
+    """二次贝塞尔采样（主题自带，不依赖 PC 端烘焙库）"""
+    out = []
+    for i in range(n + 1):
+        t = i / float(n)
+        u = 1 - t
+        out.append((u * u * p0[0] + 2 * u * t * p1[0] + t * t * p2[0],
+                    u * u * p0[1] + 2 * u * t * p1[1] + t * t * p2[1]))
+    return out
+
 GROUND = 222
 
 
@@ -32,6 +43,8 @@ class Theme:
         self.c_ground = cv.rgb(96, 84, 112)
         self.c_grave = cv.rgb(140, 150, 170)
         self.c_owl = cv.rgb(255, 176, 60)
+        self.c_dry = cv.rgb(120, 96, 78)      # 枯树（灰褐）
+        self.c_dirt = cv.rgb(74, 62, 52)      # 土堆
 
         self.spr = None
         self.idx = None
@@ -48,8 +61,15 @@ class Theme:
 
         random.seed(7)
         self.graves = []
-        for x in (26, 66, 118, 166, 206):
+        for x in (22, 96, 142, 176, 210):
             self.graves.append([x, random.uniform(-0.12, 0.12)])
+        self.mounds = [52, 120, 168, 196]     # 土堆
+        # 枯树（左侧主体）：主干弯曲 + 枯枝，树上挂南瓜、站蝙蝠
+        self.tree_x = 62
+        self.tree_base = GROUND - 2
+        self.tree_h = 98
+        self.tree_pkn = (self.tree_x + 16, self.tree_base - 64)    # 挂着的南瓜
+        self.tree_bat = (self.tree_x - 22, self.tree_base - 80)    # 站在枝头的蝙蝠
         self.moon_x = 196
         self.moon_y = 46
         self.reset()
@@ -127,6 +147,16 @@ class Theme:
             cv.px(x + 1, y, self.c_ground)
             cv.px(x, y + 1, cv.tint(self.c_ground, 0.45))
 
+        # 土堆（先画，垫在碑后）
+        for mx in self.mounds:
+            for dx in range(-9, 10):
+                dy = int((1 - (dx * dx) / 81.0) * 4)
+                cv.px(mx + dx, GROUND - dy, self.c_dirt)
+                cv.px(mx + dx, GROUND - dy + 1, cv.tint(self.c_dirt, 0.6))
+
+        # 枯树（弯曲主干 + 枯枝 + 分叉）
+        self.dead_tree(cv)
+
         # 墓碑（贴地，逐个 blit）
         if self.spr and self.idx:
             info = self.idx.get("grv_1_0")
@@ -161,6 +191,69 @@ class Theme:
                     continue
                 for r in range(h2):
                     _fast_blit_alpha(cv.buf, (py + r) * w * 2 + px * 2, mv,
+                                     off + r * w2 * 2, w2, 0)
+            # 树上挂件（南瓜/蝙蝠）最后画，保证在枯树前面
+            self.draw_on_tree(cv)
+
+    def dead_tree(self, cv):
+        """枯树：弯曲主干（2px）+ 5 根枯枝（分段弯折 + 末端分叉）"""
+        c = self.c_dry
+        cx, by, h = self.tree_x, self.tree_base, self.tree_h
+        # 主干：控制点 → 贝塞尔平滑成 2px 粗线
+        ctrl = [(cx, by), (cx - 5, by - h * 0.30), (cx - 8, by - h * 0.55),
+                (cx - 3, by - h * 0.78), (cx + 4, by - h)]
+        trunk = []
+        for i in range(len(ctrl) - 1):
+            mid = ((ctrl[i][0] + ctrl[i + 1][0]) * 0.5, (ctrl[i][1] + ctrl[i + 1][1]) * 0.5)
+            seg = quad(ctrl[i], mid, ctrl[i + 1], 4)
+            trunk += seg[:-1] if i < len(ctrl) - 2 else seg
+        for i in range(1, len(trunk)):
+            x0, y0 = int(trunk[i - 1][0]), int(trunk[i - 1][1])
+            x1, y1 = int(trunk[i][0]), int(trunk[i][1])
+            cv.line(x0, y0, x1, y1, c)
+            cv.line(x0 + 1, y0, x1 + 1, y1, c)
+        # 枯枝：从主干不同高度伸出，弯折向上，末端分叉
+        for tp, d, ln, up, seg in ((0.30, -1, 20, 15, 2), (0.46, 1, 22, 17, 2),
+                                   (0.60, -1, 17, 13, 2), (0.74, 1, 14, 11, 1),
+                                   (0.86, -1, 11, 9, 1)):
+            idx = int(tp * (len(trunk) - 1))
+            x, y = trunk[idx]
+            for s_i in range(seg):
+                nx = x + d * ln * (0.62 if s_i == 0 else 0.42)
+                ny = y - up * (0.72 if s_i == 0 else 0.34)
+                cv.line(int(x), int(y), int(nx), int(ny), c)
+                x, y = nx, ny
+            # 枝尖两根小叉
+            cv.line(int(x), int(y), int(x + d * 4), int(y - 3), c)
+            cv.line(int(x), int(y), int(x + d * 2), int(y - 6), c)
+
+    def draw_on_tree(self, cv):
+        """树上挂件：挂着南瓜灯 + 枝头站蝙蝠（精灵）"""
+        if not (self.spr and self.idx):
+            return
+        mv = memoryview(self.spr)
+        # 挂南瓜（微微摆动）
+        px, py = self.tree_pkn
+        sw = int(math.sin(self.t * 1.6) * 1.2)
+        info = self.idx.get("pkn_1_%d" % (int(self.t * 2) % 2))
+        if info:
+            w2, h2, off, bx2, by2 = info
+            sx = px - w2 // 2 + sw
+            sy = py - h2 // 2
+            if 0 <= sx and sx + w2 <= cv.w and 0 <= sy and sy + h2 <= 240:
+                for r in range(h2):
+                    _fast_blit_alpha(cv.buf, (sy + r) * cv.w * 2 + sx * 2, mv,
+                                     off + r * w2 * 2, w2, 0)
+        # 枝头站蝙蝠（小幅扇翅）
+        bx, by = self.tree_bat
+        info = self.idx.get("bat_1_%d" % (int(self.t * 5) % 6))
+        if info:
+            w2, h2, off, bx2, by2 = info
+            sx = bx - w2 // 2
+            sy = by - h2 // 2
+            if 0 <= sx and sx + w2 <= cv.w and 0 <= sy and sy + h2 <= 240:
+                for r in range(h2):
+                    _fast_blit_alpha(cv.buf, (sy + r) * cv.w * 2 + sx * 2, mv,
                                      off + r * w2 * 2, w2, 0)
 
     # ---------------- 交互 ----------------

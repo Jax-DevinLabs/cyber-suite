@@ -11,8 +11,6 @@
 import math
 import random
 
-TREE_X, TREE_Y, TREE_W, TREE_H = 6, 86, 112, 140   # 树缓存块（含星/树干/根须）
-
 
 class Theme:
     def __init__(self, api):
@@ -45,9 +43,12 @@ class Theme:
                                 random.uniform(0.2, 0.75), random.uniform(0, 6.28),
                                 random.choice((1, 1, 2))])
         self.sled_x = cv.w + 40.0
-        self.sled_y = 52.0
-        self.next_sled = 160
-        self._tc = None          # 树绘制缓存（静态，免每帧重画 200+ 条线）
+        self.sled_y = 120.0
+        self.sled_ang = 1.9        # 从下方偏左起，逆时针绕屏（下→右→上→左）
+        self.sled_spd = 0.030
+        self.sled_dir = 1
+        self.trail = []           # 飞行尾迹 [x, y, life]
+        self.sled_on = 0           # 出场倒计时（归零前不画）
 
     # ---------------- 逻辑 ----------------
     def update(self, dt):
@@ -77,14 +78,27 @@ class Theme:
         if n > 120:
             del self.flakes[:n - 120]
 
+        # 圣诞老人：沿椭圆围着屏幕绕圈（下→右→上→左 穿梭）
         if self.santa_on:
-            self.sled_x -= (1.1 + self.wind * 0.2) * k
-            if self.sled_x < -70:
-                self.next_sled -= k
-                if self.next_sled <= 0:
-                    self.sled_x = cv.w + 40.0
-                    self.sled_y = random.uniform(40, 70)
-                    self.next_sled = random.randint(300, 600)
+            sp = self.sled_spd * (1.0 + self.wind * 0.08)
+            a0 = self.sled_ang
+            self.sled_ang += sp * k
+            if self.sled_ang > 6.2832:
+                self.sled_ang -= 6.2832
+            a = self.sled_ang
+            cv_w, cv_h = cv.w, cv.h
+            # 半径收进屏幕内（原来 0.62w 有 1/3 时间在屏外）
+            self.sled_x = cv_w * 0.5 + math.cos(a) * (cv_w * 0.41)
+            self.sled_y = cv_h * 0.45 + math.sin(a) * (cv_h * 0.34)
+            # 朝向：x 轴向速度 < 0 向左飞（镜像 -1）
+            self.sled_dir = -1 if math.sin(a) > 0.05 else (1 if math.sin(a) < -0.05 else self.sled_dir)
+            # 尾迹（每帧 1 个，寿命 16）
+            self.trail.append([self.sled_x - 26 * self.sled_dir, self.sled_y + 2, 14])
+            if len(self.trail) > 36:
+                del self.trail[:len(self.trail) - 36]
+        for tr in self.trail:
+            tr[2] -= k
+        self.trail[:] = [tr for tr in self.trail if tr[2] > 0]
 
     # ---------------- 绘制 ----------------
     def draw(self, cv):
@@ -96,36 +110,24 @@ class Theme:
             cv.hline(x, y, 2, self.c_snow2)
 
         # 圣诞树（左侧；摇一摇时整体颤抖）
-        # 静态树缓存成块直接 blit（省掉每帧 200+ 条线的 Python→viper 开销）
+        # 注意：不要做"逐行切片缓存 blit"——MicroPython 的 bytearray 切片赋值极慢
+        # （140 行约 350ms，实测比实时画 12ms 还慢 30 倍）。实时画树即可。
         wob = 0
         if self.shake > 0:
             wob = int(math.sin(self.t * 26.0) * 2.2)
-        if wob == 0 and self._tc is not None:
-            # 逐行贴回（矩形区域每行有 stride 间隔，不能整块 memcpy）
-            b = cv.buf
-            rowb = TREE_W << 1
-            stride = cv.w << 1
-            for r in range(TREE_H):
-                do = (TREE_Y + r) * stride + (TREE_X << 1)
-                b[do:do + rowb] = self._tc[r * rowb:(r + 1) * rowb]
-        else:
-            self.tree(cv, 62 + wob, 214, 112)
-            if wob == 0:
-                if self._tc is None or len(self._tc) != TREE_W * TREE_H * 2:
-                    self._tc = bytearray(TREE_W * TREE_H * 2)
-                b = cv.buf
-                rowb = TREE_W << 1
-                stride = cv.w << 1
-                for r in range(TREE_H):
-                    so = (TREE_Y + r) * stride + (TREE_X << 1)
-                    self._tc[r * rowb:(r + 1) * rowb] = b[so:so + rowb]
+        self.tree(cv, 62 + wob, 214, 112)
 
         # 雪人（右下）
         self.snowman(cv, 194, 202)
 
-        # 圣诞老人雪橇（掠过天空）
-        if self.santa_on and -70 < self.sled_x < w + 70:
-            self.santa(cv, int(self.sled_x), int(self.sled_y))
+        # 圣诞老人雪橇（绕屏飞行 + 尾迹星尘）
+        if self.trail:
+            for tr in self.trail:
+                f = tr[2] / 14.0
+                cv.glow(int(tr[0]), int(tr[1]), cv.tint(self.c_star, 0.35 + f * 0.6),
+                        cv.tint(self.c_star, 0.18))
+        if self.santa_on:
+            self.santa(cv, int(self.sled_x), int(self.sled_y), self.sled_dir)
 
         # 飘雪最后画，盖在上面更像下雪
         for f in self.flakes:
@@ -227,49 +229,55 @@ class Theme:
         cv.line(cx + 9, cy + 2, cx + 21, cy - 2, self.c_wood)
         cv.line(cx + 16, cy, cx + 15, cy - 5, self.c_wood)
 
-    def santa(self, cv, x, y):
-        """圣诞老人雪橇：麋鹿（鹿角/4 腿）+ 缰绳 + 雪橇 + 红帽白胡子 + 袋子"""
+    def santa(self, cv, x, y, mirror=1):
+        """圣诞老人雪橇：麋鹿（鹿角/4 腿）+ 缰绳 + 雪橇 + 红帽白胡子 + 袋子
+
+        mirror=-1 时整体水平翻转（向左飞），鹿头始终朝前进方向。
+        """
         c = self.c_santa
         r = self.c_red
-        # ---- 麋鹿（在左前方，朝左前进）----
-        dx = x - 30
-        # 身体
-        cv.line(dx - 6, y, dx + 8, y, c)
-        cv.line(dx - 6, y - 5, dx + 8, y - 5, c)
-        cv.line(dx - 6, y, dx - 6, y - 5, c)
-        cv.line(dx + 8, y, dx + 8, y - 5, c)
-        # 头（向左前伸）+ 口鼻
-        cv.line(dx - 6, y - 4, dx - 13, y - 7, c)
-        cv.line(dx - 13, y - 7, dx - 18, y - 6, c)
+        m = mirror
+
+        def ln(x0, y0, x1, y1, col):
+            cv.line(int(x + x0 * m), int(y + y0), int(x + x1 * m), int(y + y1), col)
+
+        # ---- 麋鹿（在前进方向一侧，即 x 负半轴；镜像后自动到另一侧）----
+        dx = -30
+        ln(dx - 6, 0, dx + 8, 0, c)              # 腹
+        ln(dx - 6, -5, dx + 8, -5, c)            # 背
+        ln(dx - 6, 0, dx - 6, -5, c)             # 臀
+        ln(dx + 8, 0, dx + 8, -5, c)             # 胸
+        ln(dx - 6, -4, dx - 13, -7, c)           # 颈
+        ln(dx - 13, -7, dx - 18, -6, c)          # 口鼻
         # 鹿角（分叉）
-        cv.line(dx - 13, y - 8, dx - 16, y - 14, c)
-        cv.line(dx - 16, y - 14, dx - 19, y - 16, c)
-        cv.line(dx - 16, y - 14, dx - 13, y - 17, c)
-        cv.line(dx - 10, y - 7, dx - 11, y - 13, c)
-        cv.line(dx - 11, y - 13, dx - 8, y - 15, c)
-        # 4 条腿（跑动姿态：前后错开）
+        ln(dx - 13, -8, dx - 16, -14, c)
+        ln(dx - 16, -14, dx - 19, -16, c)
+        ln(dx - 16, -14, dx - 13, -17, c)
+        ln(dx - 10, -7, dx - 11, -13, c)
+        ln(dx - 11, -13, dx - 8, -15, c)
+        # 4 腿（跑动错开）
         for lx, ly in ((-4, 6), (2, 6), (-3, 10), (5, 10)):
-            cv.line(dx + lx, y, dx + lx - 2, y + ly, c)
-        # ---- 缰绳 ----
-        cv.line(dx + 8, y - 3, x - 5, y - 2, self.c_ball[1])
-        # ---- 雪橇（滑板 + 车身）----
-        cv.line(x - 9, y + 9, x + 14, y + 9, c)
-        cv.line(x - 9, y + 9, x - 12, y + 5, c)
-        cv.line(x + 14, y + 9, x + 18, y + 6, c)
-        cv.line(x - 7, y + 3, x + 12, y + 3, c)
-        cv.line(x - 7, y + 3, x - 7, y - 3, c)
-        cv.line(x + 12, y + 3, x + 12, y - 7, c)
-        cv.line(x - 7, y - 3, x - 1, y - 5, c)
-        # ---- 圣诞老人（坐在雪橇里：红帽 + 白胡子）----
-        cv.line(x - 4, y - 4, x - 4, y - 10, r)
-        cv.line(x - 4, y - 10, x + 1, y - 13, r)
-        cv.line(x + 1, y - 13, x + 3, y - 9, r)
-        cv.px(x - 5, y - 14, c)
-        cv.line(x - 5, y - 8, x + 1, y - 8, c)
-        cv.line(x - 5, y - 6, x + 1, y - 6, c)
-        # ---- 袋子（车后）----
-        cv.circle(x + 8, y - 9, 5, c)
-        cv.line(x + 6, y - 14, x + 10, y - 14, c)
+            ln(dx + lx, 0, dx + lx - 2, ly, c)
+        # 缰绳
+        ln(dx + 8, -3, -5, -2, self.c_ball[1])
+        # ---- 雪橇 ----
+        ln(-9, 9, 14, 9, c)                      # 滑板
+        ln(-9, 9, -12, 5, c)                     # 前端上翘
+        ln(14, 9, 18, 6, c)                      # 后端上翘
+        ln(-7, 3, 12, 3, c)                      # 车身底
+        ln(-7, 3, -7, -3, c)                     # 前挡
+        ln(12, 3, 12, -7, c)                     # 后壁
+        ln(-7, -3, -1, -5, c)                    # 前挡上沿
+        # ---- 圣诞老人（红帽 + 白胡子）----
+        ln(-4, -4, -4, -10, r)                   # 帽身
+        ln(-4, -10, 1, -13, r)                   # 帽尖
+        ln(1, -13, 3, -9, r)                     # 帽后
+        cv.px(int(x - 5 * m), int(y - 14), c)    # 帽尖白球
+        ln(-5, -8, 1, -8, c)                     # 胡子
+        ln(-5, -6, 1, -6, c)
+        # ---- 袋子 ----
+        cv.circle(int(x + 8 * m), int(y - 9), 5, c)
+        ln(6, -14, 10, -14, c)
 
     # ---------------- 交互 ----------------
     def command(self, cmd):

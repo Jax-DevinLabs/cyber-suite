@@ -43,13 +43,13 @@ def draw_ghost(d, cx, cy, phase, mirror, r, g, b, dim):
     # 左右垂边
     left = [(x, y) for x, y in quad((-11, -4), (-13, 4), (-11, 11), 4)]
     right = [(x, y) for x, y in quad((11, -4), (13, 4), (11, 11), 4)]
-    # 下摆波浪（相位让波浪左右移）
-    hem = []
-    for i in range(7):
-        t = i / 6.0
-        x = -11 + 22 * t
-        y = 11 + (2.2 if (i + int(p + 1.5)) % 2 == 0 else -0.5)
-        hem.append((x, y))
+    # 下摆：4 个尖角锯齿（幽灵飘带感），相位让尖角左右晃
+    hem = [(-11, 9)]
+    for i in range(4):
+        x0 = -11 + i * 5.5
+        hem.append((x0 + 1.4, 12.5 + p * 0.8))
+        hem.append((x0 + 4.8, 7.5))
+    hem.append((11, 9))
     segs = [(head, 1), (left, 1), (right, 1), (hem, 1)]
     # 眼睛（两点）
     segs.append(([(-4, -6), (-3, -6)], 1))

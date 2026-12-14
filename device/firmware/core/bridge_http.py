@@ -51,6 +51,12 @@ function upd(s){st.textContent='生物 '+s.count+'   珊瑚 '+s.coral+'   食物
 function flash(t){msg.textContent=t;setTimeout(function(){msg.textContent=''},900)}
 function refresh(){fetch('/api/state',{cache:'no-store'}).then(r=>r.json()).then(upd).catch(()=>{})}
 function post(u){fetch(u,{method:'POST',cache:'no-store'}).then(r=>r.json()).then(function(){refresh()}).catch(()=>{})}
+function tap(el,u,tip){
+  if(el._busy)return; el._busy=1;
+  el.style.opacity='0.55';
+  if(tip)flash(tip);
+  fetch(u,{method:'POST',cache:'no-store'}).then(r=>r.json()).then(function(){refresh()}).catch(()=>{}).then(function(){setTimeout(function(){el._busy=0;el.style.opacity='1'},140)})
+}
 function loadThemes(){
   fetch('/api/themes',{cache:'no-store'}).then(r=>r.json()).then(function(d){
     all=d.themes||[];cur=d.cur||'';
@@ -76,12 +82,12 @@ function renderActs(){
   var h='';
   for(var i=0;i<t.actions.length;i++){
     var a=t.actions[i];
-    h+='<div class="btn '+(a.style||'')+'" onclick="post(\\''+a.url+'\\')">'+a.label+'</div>';
+    h+='<div class="btn '+(a.style||'')+'" onclick="tap(this,\\''+a.url+'\\',\\''+a.label+'\\')">'+a.label+'</div>';
   }
   document.getElementById('acts').innerHTML=h||'<span style="color:#5a6a7c;font-size:13px">该主题无操作</span>';
 }
 loadThemes();
-(function loop(){refresh();setTimeout(loop,400)})()
+(function loop(){if(!document.hidden)refresh();setTimeout(loop,900)})()
 </script></body></html>"""
 
 STAT_JSON = b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n'
@@ -111,6 +117,11 @@ class HttpBridge(Bridge):
         try:
             wl = network.WLAN(network.STA_IF)
             wl.active(True)
+            try:
+                wl.config(pm=0)          # connect 前就设：连接过程本身也会重置省电策略
+                wl.config(listen_interval=1)
+            except Exception:
+                pass
             if not wl.isconnected():
                 wl.connect(ssid, pwd)
                 for _ in range(80):
@@ -118,6 +129,11 @@ class HttpBridge(Bridge):
                         break
                     time.sleep(0.1)
             if wl.isconnected():
+                # 关 WiFi 省电（modem sleep）：否则每个数据包要等 DTIM，HTTP 响应慢 300ms+
+                try:
+                    wl.config(pm=0)      # 0 = PM_NONE
+                except Exception:
+                    pass
                 self.wl = wl
                 self.ip = wl.ifconfig()[0]
                 try:
@@ -135,8 +151,12 @@ class HttpBridge(Bridge):
         try:
             s = socket.socket()
             s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)   # 关 Nagle：小响应不再等 200ms
+            except Exception:
+                pass
             s.bind(("", 80))
-            s.listen(2)
+            s.listen(8)          # 原 2：并发 5 个连接就排队（手机轮询+点击+首屏资源）
             s.setblocking(False)
             self.sock = s
             print("[http] listening :80")
@@ -150,89 +170,113 @@ class HttpBridge(Bridge):
     def loop(self, now_ms):
         if self.sock is None:
             return
-        # 节流：每 60ms 最多处理一次（防手机 keep-alive 每帧卡 recv）
-        if now_ms - self._last_srv < 60:
+        # 20ms 节流 + 一次最多处理 4 个并发连接
+        # （浏览器会同时开 /api/state 轮询 + 点击 POST + 首屏资源；原来每帧只处理 1 个 → 明显排队卡顿）
+        if now_ms - self._last_srv < 20:
             return
         self._last_srv = now_ms
-        try:
-            r, _, _ = select.select([self.sock], [], [], 0)
-        except Exception:
-            return
-        if not r:
-            return
-        try:
-            c, _addr = self.sock.accept()
-        except OSError:
-            return
-        try:
-            c.settimeout(0.05)
-            req = c.recv(768)
-            if not req:
-                c.close()
-                return
-            line = req.split(b"\r\n", 1)[0].decode()
-            parts = line.split(" ")
-            method = parts[0] if parts else ""
-            path = parts[1] if len(parts) > 1 else "/"
-            body = b""
-            if path == "/":
-                body = PAGE.encode()
-            elif path == "/api/themes":
-                body = self._themes_json()
-            elif path.startswith("/api/theme?"):
-                tid = ""
-                if "id=" in path:
-                    tid = path.split("id=", 1)[1].split("&")[0]
-                if tid:
-                    self.push({"t": "theme", "id": tid})
-                body = OK_JSON + b'{"ok":1}'
-            elif path.startswith("/api/cmd"):
-                cmd = {"t": ""}
-                if "?" in path:
-                    for kv in path.split("?", 1)[1].split("&"):
-                        if "=" in kv:
-                            k, v = kv.split("=", 1)
-                            if k == "k":
-                                cmd["t"] = v
-                            else:
-                                cmd[k] = v
-                if cmd["t"]:
-                    self.push(cmd)
-                body = OK_JSON + b'{"ok":1}'
-            elif path == "/api/state":
-                body = self._state_json()
-            elif path == "/api/feed":
-                self.push({"t": "feed"})
-                body = OK_JSON + b'{"ok":1}'
-            elif path.startswith("/api/add"):
-                kind = "fish"
-                if "=" in path:
-                    kind = path.split("=", 1)[1]
-                self.push({"t": "add", "kind": kind})
-                body = OK_JSON + b'{"ok":1}'
-            elif path == "/api/reset":
-                self.push({"t": "reset"})
-                body = OK_JSON + b'{"ok":1}'
-            elif path == "/api/snap":
-                self.push({"t": "snap"})
-                body = OK_JSON + b'{"ok":1}'
-            else:
-                body = NOTFOUND.encode()
-            if isinstance(body, str):
-                body = body.encode()
-            c.send(body)
-        except Exception:
-            pass
-        finally:
+        for _slot in range(4):
             try:
-                c.close()
+                r, _, _ = select.select([self.sock], [], [], 0)
+            except Exception:
+                return
+            if not r:
+                return
+            try:
+                c, _addr = self.sock.accept()
+            except OSError:
+                return
+            try:
+                c.settimeout(0.02)
+                try:
+                    c.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                except Exception:
+                    pass
+                req = c.recv(768)
+            except Exception:
+                try:
+                    c.close()
+                except Exception:
+                    pass
+                continue
+            if not req:
+                try:
+                    c.close()
+                except Exception:
+                    pass
+                continue
+            try:
+                line = req.split(b"\r\n", 1)[0].decode()
+                parts = line.split(" ")
+                method = parts[0] if parts else ""
+                path = parts[1] if len(parts) > 1 else "/"
+                body = b""
+                if path == "/":
+                    body = PAGE.encode()
+                elif path == "/api/themes":
+                    body = self._themes_json()
+                elif path.startswith("/api/theme?"):
+                    tid = ""
+                    if "id=" in path:
+                        tid = path.split("id=", 1)[1].split("&")[0]
+                    if tid:
+                        self._tc_json = None      # 切主题后主题列表缓存失效
+                        self.push({"t": "theme", "id": tid})
+                    body = OK_JSON + b'{"ok":1}'
+                elif path.startswith("/api/cmd"):
+                    cmd = {"t": ""}
+                    if "?" in path:
+                        for kv in path.split("?", 1)[1].split("&"):
+                            if "=" in kv:
+                                k, v = kv.split("=", 1)
+                                if k == "k":
+                                    cmd["t"] = v
+                                else:
+                                    cmd[k] = v
+                    if cmd["t"]:
+                        self.push(cmd)
+                    body = OK_JSON + b'{"ok":1}'
+                elif path == "/api/state":
+                    body = self._state_json()
+                elif path == "/api/feed":
+                    self.push({"t": "feed"})
+                    body = OK_JSON + b'{"ok":1}'
+                elif path.startswith("/api/add"):
+                    kind = "fish"
+                    if "=" in path:
+                        kind = path.split("=", 1)[1]
+                    self.push({"t": "add", "kind": kind})
+                    body = OK_JSON + b'{"ok":1}'
+                elif path == "/api/reset":
+                    self.push({"t": "reset"})
+                    body = OK_JSON + b'{"ok":1}'
+                elif path == "/api/snap":
+                    self.push({"t": "snap"})
+                    body = OK_JSON + b'{"ok":1}'
+                else:
+                    body = NOTFOUND.encode()
+                if isinstance(body, str):
+                    body = body.encode()
+                c.send(body)
             except Exception:
                 pass
+            finally:
+                try:
+                    c.close()
+                except Exception:
+                    pass
 
     def _themes_json(self):
-        """返回主题列表 + 当前主题 + 每个主题的 actions（预拼好 /api/cmd URL，页面直接 post）"""
-        root = getattr(self, "themes_root", None)
+        """返回主题列表 + 当前主题 + 每个主题的 actions（预拼好 /api/cmd URL，页面直接 post）
+
+        缓存：原来每次请求都扫目录 + 解析 5 个 theme.json（文件 IO 很慢，首屏/切主题明显卡）。
+        以当前主题 id 为 key 缓存，切主题时由 loop() 置空失效。
+        """
         cur = getattr(self, "cur_theme", "")
+        cache = getattr(self, "_tc_json", None)
+        if cache is not None and cache[0] == cur:
+            return STAT_JSON + cache[1]
+        root = getattr(self, "themes_root", None)
         items = []
         if root:
             try:
@@ -261,7 +305,9 @@ class HttpBridge(Bridge):
             parts.append('{"id":"%s","name":"%s","actions":[%s]}' %
                          (it["id"], it["name"], ",".join(as_)))
         js = '{"cur":"%s","themes":[%s]}' % (cur, ",".join(parts))
-        return STAT_JSON + js.encode()
+        enc = js.encode()
+        self._tc_json = (cur, enc)
+        return STAT_JSON + enc
 
     def _state_json(self):
         st = {"count": 0, "food": 0, "coral": 0, "rssi": self.rssi}
