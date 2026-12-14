@@ -237,35 +237,29 @@ class Theme:
         for i in range(12):
             a = TWO_PI * i / 12.0
             self.round_geo.append((66 + int(math.cos(a) * 5), 117 + int(math.sin(a) * 5)))
-        # 大南瓜灯（前景固定两盏）：(x, y, r, 相位)
-        self.big_pkns = ((44, int(fg(44)) - 13, 16, 0.0),
-                         (200, int(fg(200)) - 15, 18, 2.1))
+        # 大南瓜灯（简约：前景只留一盏，靠右与鬼屋/枯树平衡）
+        self.big_pkns = ((200, int(fg(200)) - 15, 18, 2.1),)
 
         random.seed(7)
         # 星星 [x, y, 相位]（坐标取整存好）
         self.stars = []
-        for i in range(16):
+        for i in range(10):
             x = random.uniform(4, 236)
             y = random.uniform(6, 140)
             if 150 < x < 210 and 14 < y < 70:
                 y = random.uniform(74, 140)      # 别撒在月亮上
             self.stars.append([int(x), int(y), random.uniform(0, 6.28)])
-        # 薄云 [x, y, 半长, 速度]
-        self.clouds = [[40.0, 62.0, 30.0, 0.10],
-                       [128.0, 92.0, 36.0, 0.07],
-                       [206.0, 68.0, 26.0, 0.12]]
+        # 薄云：简约版不画直线云（像噪点），留空给月亮和蝙蝠
+        self.clouds = []
         # 绕月飞行的蝙蝠 [cx, cy, rx, ry, 角速度, 相位, 大小]
         self.flock = [[178.0, 46.0, 44.0, 17.0, 0.055, 0.4, 1.0],
-                      [168.0, 58.0, 78.0, 30.0, -0.036, 2.6, 0.85],
-                      [122.0, 84.0, 96.0, 34.0, 0.030, 4.4, 0.9]]
+                      [168.0, 58.0, 78.0, 30.0, -0.036, 2.6, 0.85]]
         # 低雾 [x, y, 长, 速度, 相位]
-        self.wisps = [[20.0, 196.0, 66.0, 0.16, 0.0],
-                      [150.0, 190.0, 58.0, 0.11, 1.7],
-                      [88.0, 224.0, 74.0, 0.19, 3.1],
-                      [196.0, 206.0, 52.0, 0.13, 4.6]]
+        self.wisps = [[150.0, 190.0, 58.0, 0.11, 1.7],
+                      [88.0, 224.0, 74.0, 0.19, 3.1]]
         # 落叶 [x, y, vy, 相位, 颜色(0橙/1青)]
         self.leaves = []
-        for i in range(6):
+        for i in range(3):
             self.leaves.append([random.uniform(10, 230), random.uniform(0, 180),
                                 random.uniform(0.35, 0.7), random.uniform(0, 6.28),
                                 i & 1])
@@ -299,26 +293,22 @@ class Theme:
         # 山丘线 + 草丛
         curve(bg, hyp, self.c_vio, 10)
         curve(bg, lambda xx: hyp(xx) + 1.2, self.c_vio_d, 24)
-        for gx in (10, 116, 130, 140, 152, 165, 177, 190, 226, 234):
+        for gx in (10, 140, 190, 234):
             gy = int(hyp(gx))
             bg.line(gx, gy, gx - 2, gy - 4, self.c_vio)
             bg.line(gx, gy, gx + 1, gy - 5, self.c_vio_d)
             bg.line(gx, gy, gx + 3, gy - 3, self.c_vio)
-        # 墓碑
-        for gx, gw, gh, tilt, kind in ((144, 14, 19, -0.10, 0),
-                                       (157, 11, 21, 0.0, 1),
-                                       (168, 12, 16, 0.09, 0),
-                                       (181, 9, 12, -0.05, 0)):
+        # 墓碑（简约：只留两块，一高一矮）
+        for gx, gw, gh, tilt, kind in ((152, 13, 20, -0.06, 0),
+                                       (174, 10, 14, 0.05, 1)):
             self._grave(bg, gx, hyp(gx) + 1, gw, gh, tilt, kind)
-        # 歪栅栏
-        self._fence(bg, 103, 135)
         # 前景土丘 + 草丛 + 两盏大南瓜灯的壳（脸每帧闪）
         curve(bg, fg, self.c_vio, 10)
         curve(bg, lambda xx: fg(xx) + 1.2, self.c_vio_d, 24)
         body_c = bg.tint(self.c_fire, 0.82)
         for bx, by, br, _ph in self.big_pkns:
             self._pumpkin_body(bg, bx, by, br, body_c)
-        for gx in (16, 28, 74, 108, 136, 168, 226, 234):
+        for gx in (16, 74, 136, 234):
             gy = int(fg(gx))
             bg.line(gx, gy, gx - 2, gy - 4, self.c_vio)
             bg.line(gx, gy, gx + 1, gy - 5, self.c_vio)
@@ -327,8 +317,7 @@ class Theme:
 
     def reset(self):
         # 幽灵 [x, y, vx, 相位, 大小]
-        self.ghosts = [[108.0, 84.0, 0.28, 0.0, 1.0],
-                       [46.0, 46.0, -0.22, 2.2, 0.92]]
+        self.ghosts = [[108.0, 84.0, 0.28, 0.0, 1.0]]
         # 按钮添加的南瓜 [x, 相位, 大小]
         self.pkns = []
         del self.flock[3:]          # 后加的蝙蝠也一起清掉，只留 3 只绕月的原生蝙蝠
