@@ -1,0 +1,19 @@
+{
+  "id": "winter",
+  "name": "冬季圣诞",
+  "name_en": "Winter Christmas",
+  "ver": "2.0.0",
+  "author": "cyber-suite",
+  "desc": "简约霓虹圣诞夜：弯月与疏星、一条雪脊、积雪小屋（烟囱冒烟/暖窗/花环）、教堂钟楼与一棵挂灯主树、红帽雪人；默认零星小雪，摇一摇下暴雪+树冠摆动，点「召唤圣诞老人」从雪线后走出。",
+  "tags": ["节日", "圣诞", "冬季"],
+  "params": [
+    {"k": "snow", "label": "雪花数量", "type": "int", "min": 10, "max": 46, "def": 18},
+    {"k": "wind", "label": "风力", "type": "int", "min": 0, "max": 3, "def": 1}
+  ],
+  "actions": [
+    {"k": "shake", "label": "摇一摇（大雪）", "icon": "snow"},
+    {"k": "summon", "label": "召唤圣诞老人", "icon": "santa"}
+  ],
+  "events": [],
+  "preview": {"accent": "#7cd6ff", "bg": "#000000"}
+}

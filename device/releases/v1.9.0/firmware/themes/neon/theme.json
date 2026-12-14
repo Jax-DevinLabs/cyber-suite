@@ -1,0 +1,23 @@
+{
+  "id": "neon",
+  "name": "霓虹简笔鱼缸",
+  "name_en": "Neon Sketch Tank",
+  "ver": "0.1.0",
+  "author": "cyber-suite",
+  "desc": "海绵宝宝式荧光线条生物：纯黑底+发光彩线勾鱼/水母/螃蟹/海星/海马，波浪水草+小珊瑚，自然巡游+投喂抢食。",
+  "tags": ["霓虹", "简笔"],
+  "params": [],
+  "actions": [
+    {"k": "feed", "label": "投喂 🍤", "style": "primary"},
+    {"k": "add", "label": "🐠 鱼", "args": {"kind": "fish"}},
+    {"k": "add", "label": "🪼 水母", "args": {"kind": "jelly"}},
+    {"k": "add", "label": "🦀 螃蟹", "args": {"kind": "crab"}},
+    {"k": "add", "label": "⭐ 海星", "args": {"kind": "star"}},
+    {"k": "add", "label": "🐴 海马", "args": {"kind": "seahorse"}},
+    {"k": "add", "label": "🐟 鳐鱼", "args": {"kind": "ray"}},
+    {"k": "add", "label": "🪸 珊瑚", "args": {"kind": "coral"}},
+    {"k": "reset", "label": "重置生物", "style": "danger"}
+  ],
+  "events": [],
+  "preview": {"accent": "#7ce0b0", "bg": "#000000"}
+}
