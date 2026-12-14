@@ -1,0 +1,20 @@
+{
+  "id": "fireworks",
+  "name": "春节烟花",
+  "name_en": "Spring Festival Fireworks",
+  "ver": "1.0.0",
+  "author": "cyber-suite",
+  "desc": "黑底夜空，引信曳光上升，在空中炸开彩色烟花，粒子带重力下坠熄灭。",
+  "tags": ["节日", "烟花", "春节"],
+  "params": [
+    {"k": "density", "label": "烟花密度", "type": "int", "min": 1, "max": 6, "def": 3},
+    {"k": "size", "label": "每朵粒子数", "type": "int", "min": 12, "max": 40, "def": 22},
+    {"k": "trail", "label": "曳光拖尾", "type": "bool", "def": 1}
+  ],
+  "actions": [
+    {"k": "launch", "label": "放一朵", "icon": "rocket"},
+    {"k": "burst", "label": "空中开花", "icon": "burst"}
+  ],
+  "events": [],
+  "preview": {"accent": "#ff5c5c", "bg": "#000000"}
+}
