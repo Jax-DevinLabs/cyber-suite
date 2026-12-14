@@ -67,7 +67,7 @@ def _mk_ell_rows(rx, ry):
 
 # 预展开椭圆扫描行：每行一条 viper cv.line（比 Python 循环的 hline 快一个量级）
 ELL = {}
-for _rx, _ry in ((16, 15), (14, 13), (12, 10), (10, 9), (7, 3), (7, 4), (7, 5),
+for _rx, _ry in ((16, 15), (15, 14), (14, 13), (13, 12), (12, 11), (12, 10), (11, 10), (10, 9), (9, 8), (7, 3), (7, 4), (7, 5),
                  (4, 2), (7, 7), (6, 6), (8, 5), (4, 5), (6, 7), (5, 6)):
     ELL[_rx * 32 + _ry] = _mk_ell_rows(_rx, _ry)
 
@@ -167,7 +167,7 @@ C_LEG_PH = (3.14159, 0.0)
 L_SPR_W = 54
 L_SPR_H = 56
 L_SPR_AX = 28
-L_SPR_AY = 35
+L_SPR_AY = 32
 C_BODY_W = 18
 C_BODY_H = 22
 C_BODY_AX = 9
@@ -1026,6 +1026,8 @@ class Theme:
         return (cv.buf, w, h, cx, cy)
 
     def _paint_lion_head(self, blink):
+        """南狮头 v3（按侧面简笔参考重画）：整块锯齿鬃毛 + 愤怒眉眼 + 宽口獠牙 + 头顶双触须"""
+        import math
         from core.canvas import Canvas
         cv = Canvas(L_SPR_W, L_SPR_H)
         c_red = self.c_red
@@ -1035,99 +1037,69 @@ class Theme:
         c_gold_d = self.c_gold_d
         c_amber = self.c_amber
         c_amber_hi = self.c_amber_hi
+        c_amber_d = self.c_amber_d
         c_white = self.c_white
-        hx = L_SPR_AX
-        hy = L_SPR_AY
-        # 鬃毛卷毛绒球
-        for mi in range(len(L_MANE)):
-            mf = L_MANE[mi]
-            px_ = hx + mf[0]
-            py_ = hy + mf[1]
-            fdisc(cv, px_, py_, mf[2] + 1, c_gold_d)
-            if mi & 1:
-                fdisc(cv, px_, py_, mf[2] - 1, c_amber_hi)
-            else:
-                fdisc(cv, px_, py_, mf[2] - 1, c_white)
-            fdisc(cv, px_, py_, 1, c_gold)
-        # 耳朵
-        earx = hx - 18
-        eary = hy - 5
-        fdisc(cv, earx, eary, 5, c_gold_d)
-        fdisc(cv, earx, eary, 4, c_red_m)
-        fdisc(cv, earx, eary, 2, c_amber_hi)
-        cv.px(earx, eary, c_red)
-        # 头壳
-        fell(cv, hx, hy, 16, 15, c_red_d)
-        fell(cv, hx, hy, 14, 13, c_gold)
-        # 额饰
-        fdx = hx - 5
-        fdy = hy - 6
-        fdisc(cv, fdx, fdy, 5, c_red_d)
-        fdisc(cv, fdx, fdy, 4, c_red_m)
-        fdisc(cv, fdx, fdy, 2, c_gold)
-        cv.px(fdx, fdy, c_red_d)
-        cv.line(hx + 2, hy - 11, hx + 8, hy - 9, c_red_m)
-        cv.line(hx + 1, hy - 9, hx + 6, hy - 7, c_red_m)
-        # 吻部
-        snx = hx + 11
-        sny = hy + 3
-        fell(cv, snx, sny, 12, 10, c_red_d)
-        fell(cv, snx, sny, 10, 9, c_amber)
-        # 鼻头
-        nx_ = hx + 15
-        ny_ = hy
-        fdisc(cv, nx_, ny_, 5, c_red_d)
-        fdisc(cv, nx_, ny_, 4, c_red_m)
-        fdisc(cv, nx_ - 1, ny_ - 1, 1, c_amber_hi)
-        cv.px(nx_ + 1, ny_, c_red_d)
-        cv.px(nx_ + 1, ny_ + 2, c_red_d)
-        cv.line(hx + 8, hy - 5, nx_ - 2, ny_ - 3, c_gold_d)
-        cv.line(hx + 6, hy - 7, hx + 10, hy - 6, c_amber_hi)
-        # 眼睛
-        ex = hx + 2
-        ey = hy - 6
-        if blink:
-            cv.line(ex - 5, ey, ex + 5, ey, c_red_d)
-            cv.line(ex - 4, ey - 1, ex + 4, ey - 1, c_red_m)
-            cv.line(ex - 3, ey + 1, ex + 3, ey + 1, c_red_m)
-        else:
-            fdisc(cv, ex, ey, 6, c_red_d)
-            fdisc(cv, ex, ey, 5, c_red_m)
-            fdisc(cv, ex, ey, 4, c_white)
-            px2 = ex + 1
-            fdisc(cv, px2, ey, 3, self.c_coal)
-            cv.px(px2 - 1, ey - 1, c_white)
-            cv.px(px2, ey - 1, c_white)
-        # 白眉
-        cv.line(hx - 3, hy - 14, hx + 6, hy - 14, c_white)
-        cv.line(hx - 2, hy - 15, hx + 5, hy - 15, c_amber_hi)
-        cv.line(hx + 6, hy - 14, hx + 12, hy - 11, c_white)
-        # 脸颊红卷纹
-        cv.line(hx - 6, hy + 3, hx - 2, hy + 5, c_red_m)
-        cv.line(hx - 2, hy + 5, hx - 1, hy + 3, c_red_m)
-        # 角
-        h1x = hx + 1
-        h1y = hy - 14
-        h2x = hx
-        h2y = hy - 21
-        h3x = hx + 4
-        h3y = hy - 27
-        h4x = hx + 10
-        h4y = hy - 29
-        cv.line(h1x, h1y + 2, h2x, h2y + 2, c_red_d)
-        cv.line(h2x, h2y + 2, h3x, h3y + 2, c_red_d)
-        cv.line(h3x, h3y + 2, h4x, h4y + 2, c_red_d)
-        cv.line(h1x, h1y + 1, h2x, h2y + 1, c_red_d)
-        cv.line(h2x, h2y + 1, h3x, h3y + 1, c_red_d)
-        cv.line(h3x, h3y + 1, h4x, h4y + 1, c_red_d)
-        cv.line(h1x, h1y, h2x, h2y, c_gold)
-        cv.line(h2x, h2y, h3x, h3y, c_gold)
-        cv.line(h3x, h3y, h4x, h4y, c_gold)
-        cv.line(h1x, h1y - 1, h2x, h2y - 1, c_amber_hi)
-        cv.line(h2x, h2y - 1, h3x, h3y - 1, c_amber_hi)
-        fdisc(cv, h4x, h4y - 1, 4, c_red_d)
-        fdisc(cv, h4x, h4y - 1, 3, c_red)
-        cv.px(h4x - 1, h4y - 2, c_gold)
+        c_coal = self.c_coal
+        cx = L_SPR_AX
+        cy = L_SPR_AY
+        # ---- 整块锯齿鬃毛：两层琥珀色绒团叠出毛边（不再是散开的独立绒球）----
+        for i in range(14):
+            a = math.pi * 2 * i / 14
+            x = int(cx + math.cos(a) * 17)
+            y = int(cy + math.sin(a) * 16)
+            fdisc(cv, x, y, 3, c_amber_d)
+        for i in range(14):
+            a = math.pi * 2 * (i + 0.5) / 14
+            x = int(cx + math.cos(a) * 13)
+            y = int(cy + math.sin(a) * 12)
+            fdisc(cv, x, y, 5, c_amber_d)
+            fdisc(cv, x, y, 4, c_amber)
+        for i in range(10):
+            a = math.pi * 2 * i / 10
+            x = int(cx + math.cos(a) * 9)
+            y = int(cy + math.sin(a) * 8)
+            fdisc(cv, x, y, 4, c_amber)
+        # ---- 脸盘（金）----
+        fell(cv, cx, cy, 12, 11, c_gold_d)
+        fell(cv, cx, cy, 11, 10, c_gold)
+        # ---- 愤怒眉（粗红，内低外高）----
+        cv.line(cx - 9, cy - 8, cx - 3, cy - 6, c_red_m)
+        cv.line(cx - 9, cy - 7, cx - 3, cy - 5, c_red_m)
+        cv.line(cx + 3, cy - 6, cx + 9, cy - 8, c_red_m)
+        cv.line(cx + 3, cy - 5, cx + 9, cy - 7, c_red_m)
+        # ---- 大眼（白底黑瞳）----
+        for ex in (cx - 5, cx + 5):
+            fdisc(cv, ex, cy - 3, 3, c_white)
+            fdisc(cv, ex, cy - 3, 2, c_coal)
+            cv.px(ex - 1, cy - 4, c_white)
+        # ---- 鼻 ----
+        fdisc(cv, cx, cy, 2, c_amber_hi)
+        # ---- 宽口：暗红口腔 + 上獠牙 + 下排牙 + 金唇 ----
+        for dy in range(0, 9):
+            hw = 8 - dy // 3
+            if hw < 4:
+                hw = 4
+            c = c_coal if dy > 1 else c_red_d
+            cv.line(cx - hw, cy + 2 + dy, cx + hw, cy + 2 + dy, c)
+        # 上獠牙两颗（白三角）
+        for fangx in (cx - 5, cx + 5):
+            cv.line(fangx - 1, cy + 3, fangx + 1, cy + 3, c_white)
+            cv.line(fangx - 1, cy + 4, fangx, cy + 5, c_white)
+            cv.px(fangx, cy + 6, c_white)
+        # 下排小牙
+        for tx in (cx - 6, cx - 2, cx + 2, cx + 6):
+            cv.line(tx, cy + 10, tx, cy + 11, c_white)
+        # 金唇下缘
+        cv.line(cx - 8, cy + 12, cx + 8, cy + 12, c_gold)
+        # 下巴白毛（5 颗小绒球连成边）
+        for k in range(5):
+            fdisc(cv, cx - 8 + k * 4, cy + 14, 2, c_white)
+        # ---- 头顶双触须（金杆 + 红球）----
+        for sgn in (-1, 1):
+            cv.line(cx + sgn * 4, cy - 12, cx + sgn * 7, cy - 18, c_gold)
+            cv.line(cx + sgn * 4, cy - 11, cx + sgn * 7, cy - 17, c_gold_d)
+            fdisc(cv, cx + sgn * 7, cy - 19, 2, c_red)
+            cv.px(cx + sgn * 7, cy - 20, c_amber_hi)
         return cv.buf
 
     def _paint_child_body(self):
@@ -1419,47 +1391,6 @@ class Theme:
         lv = "f" if am >= 20 else ("h" if am >= 9 else "q")
         spr = self.lspr[(lv, 1 if self.lion_blink > 0 else 0, 1 if xm >= 0 else 0)]
         cv.blit_key(hx - spr[2], hy - L_SPR_AY, spr[0], spr[1], L_SPR_H)
-
-        # 5.6 张口：口腔 / 白牙 / 舌头 / 下颌 / 白须（随步态实时绘制）
-        jaw = 2.0 + 3.0 * s64(g * 2.0 + 0.4)
-        if jaw < 0.0:
-            jaw = 0.0
-        jy = int(jaw)
-        mc = hy + 12 + (jy >> 1)
-        fell(cv, hx + ((12 * xm) >> 5), mc, 7, 3 + (jy >> 1), c_red_d)
-        fell(cv, hx + ((11 * xm) >> 5), mc + 2, 4, 2, self.c_pink)
-        cv.px(hx + ((10 * xm) >> 5), mc + 1, c_red_m)
-        # 上排白牙（挂在上唇下沿）
-        tx1 = hx + ((9 * xm) >> 5)
-        tx2 = hx + ((13 * xm) >> 5)
-        tx3 = hx + ((17 * xm) >> 5)
-        cv.line(tx1, hy + 10, (tx1) + (2) - 1, hy + 10, c_white)
-        cv.line(tx2, hy + 11, (tx2) + (2) - 1, hy + 11, c_white)
-        cv.line(tx3, hy + 10, (tx3) + (2) - 1, hy + 10, c_white)
-        # 下颌（金边红里，随开合上下摆动）+ 下排牙
-        lj0x = hx + ((2 * xm) >> 5)
-        lj0y = hy + 13
-        lj1x = hx + ((10 * xm) >> 5)
-        lj1y = hy + 17 + jy
-        lj2x = hx + ((21 * xm) >> 5)
-        lj2y = hy + 12 + jy
-        cv.line(lj0x, lj0y + 1, lj1x, lj1y + 1, c_red_d)
-        cv.line(lj1x, lj1y + 1, lj2x, lj2y + 1, c_red_d)
-        cv.line(lj0x, lj0y, lj1x, lj1y, c_gold)
-        cv.line(lj1x, lj1y, lj2x, lj2y, c_gold)
-        cv.line(lj0x, lj0y - 1, lj1x, lj1y - 1, c_gold)
-        cv.line(lj1x, lj1y - 1, lj2x, lj2y - 1, c_gold)
-        cv.line(lj0x, lj0y, lj1x, lj1y, c_red_m)
-        cv.line(lj1x, lj1y, lj2x, lj2y, c_red_m)
-        cv.px(lj2x, lj2y - 2, c_amber_hi)
-        # 白须（随步轻摆）
-        wb = int(s64(g * 2.0 - 1.0) * 1.2)
-        for bi in range(3):
-            bdx = 7 + bi * 5
-            bx_ = hx + ((bdx * xm) >> 5) + wb
-            by_ = hy + 21 + jy
-            blit_c(cv, bx_, by_, self.pom_ank, 7)
-            cv.px(bx_ + sgn, by_, c_amber_hi)
 
     def _draw_child(self, cv):
         c_red = self.c_red
