@@ -82,31 +82,20 @@ try:
 
     @micropython.viper
     def _fast_blit_add(dst, doff: int, src, soff: int, npix: int):
-        # 霓虹叠加：RGB565 逐通道饱和相加。黑(0)跳过 → 不发黑方块，
-        # 两条发光线重叠时变亮（叠加而不是遮挡），暗辉光只轻推底色。
-        pd = ptr8(dst)
-        ps = ptr8(src)
-        d = doff
-        o = soff
+        # 霓虹叠加：16bit 饱和相加（黑=透明）。不做逐通道拆分，靠饱和保住亮度；
+        # ptr16 单次读+单次写，成本和 key-skip blit 接近。
+        pd = ptr16(dst)
+        ps = ptr16(src)
+        d = doff >> 1
+        o = soff >> 1
         i = 0
         while i < npix:
-            j = i * 2
-            hi = ps[o + j]
-            lo = ps[o + j + 1]
-            if hi != 0 or lo != 0:
-                v = (hi << 8) | lo
-                b0 = pd[d + j]
-                b1 = pd[d + j + 1]
-                cv = (b0 << 8) | b1
-                r = ((cv >> 11) & 31) + ((v >> 11) & 31)
-                g = ((cv >> 5) & 63) + ((v >> 5) & 63)
-                b = (cv & 31) + (v & 31)
-                if r > 31: r = 31
-                if g > 63: g = 63
-                if b > 31: b = 31
-                nv = (r << 11) | (g << 5) | b
-                pd[d + j] = nv >> 8
-                pd[d + j + 1] = nv & 0xFF
+            v = ps[o + i]
+            if v != 0:
+                q = pd[d + i] + v
+                if q > 0xFFFF:
+                    q = 0xFFFF
+                pd[d + i] = q
             i += 1
 
     @micropython.viper
@@ -178,7 +167,7 @@ except Exception:
                 dst[dj + 1] = src[j + 1]
 
     def _fast_blit_add(dst, doff, src, soff, npix):
-        # 纯 Python：逐通道饱和相加（PC 模拟器路径）
+        # 纯 Python：与板子一致的 16bit 饱和相加（PC 预览路径）
         pd = doff
         ps = soff
         for i in range(npix):
@@ -188,12 +177,11 @@ except Exception:
             if vh or vl:
                 v = (vh << 8) | vl
                 o = (dst[pd + j] << 8) | dst[pd + j + 1]
-                r = min(31, ((o >> 11) & 31) + ((v >> 11) & 31))
-                g = min(63, ((o >> 5) & 63) + ((v >> 5) & 63))
-                b = min(31, (o & 31) + (v & 31))
-                nv = (r << 11) | (g << 5) | b
-                dst[pd + j] = nv >> 8
-                dst[pd + j + 1] = nv & 0xFF
+                q = o + v
+                if q > 0xFFFF:
+                    q = 0xFFFF
+                dst[pd + j] = q >> 8
+                dst[pd + j + 1] = q & 0xFF
 
     def _fast_extract(dst, src, srow0, stride, uw, uh):
         # 纯 Python：从 src 提取 uw×uh 矩形（行间 stride 字节）到 dst
