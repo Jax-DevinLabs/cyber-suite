@@ -277,19 +277,20 @@ class Theme:
         self.stars1 = []
         for i in range(8):
             x = random.randint(8, 232)
-            y = random.randint(6, 84)
-            if 100 < x < 150 and y > 70:      # 别压住牌坊檐口附近的烟花位
+            y = random.randint(6, 100)
+            if 100 < x < 150 and y > 86:      # 别压住牌坊檐口附近的烟花位
                 y = y - 20
             self.stars1.append([x, y, random.uniform(0, 6.28)])
 
-        # ---- 窗（动态烛火点在窗格里闪）----
-        self.wins = [(177, 166, 14, 14), (215, 166, 15, 14)]
+        # ---- 窗（动态烛火点在窗格里闪；建筑整体下移 20px）----
+        self.wins = [(177, 186, 14, 14), (215, 186, 15, 14)]
         # 场景灯笼（动态画：挂绳支点 px,py → 灯心 cx,cy，半径 rx,ry，相位, 摆幅）
+        # 牌坊下移 24px、村屋下移 20px，灯位跟着走
         self.lanterns = [
-            (34, 152, 34, 169, 6, 7, 0.0, 3.0),
-            (52, 152, 52, 169, 6, 7, 0.9, 3.0),
-            (166, 150, 166, 161, 5, 6, 0.4, 2.0),
-            (235, 150, 235, 161, 5, 6, 1.3, 2.0),
+            (34, 176, 34, 193, 6, 7, 0.0, 3.0),
+            (52, 176, 52, 193, 6, 7, 0.9, 3.0),
+            (166, 170, 166, 181, 5, 6, 0.4, 2.0),
+            (235, 170, 235, 181, 5, 6, 1.3, 2.0),
         ]
 
         # ---- 预渲染造型精灵 + 静态景 ----
@@ -333,21 +334,29 @@ class Theme:
         self.c_wait = 120.0
 
         # 开场先补三朵，第一帧就满
-        self._spawn_burst(140, 56, 0, 1, 1.0)
-        self._spawn_burst(204, 72, 1, 4, 1.0)
-        self._spawn_burst(126, 74, 5, 1, 1.0)
+        self._spawn_burst(140, 48, 0, 1, 1.0)
+        self._spawn_burst(204, 62, 1, 4, 1.0)
+        self._spawn_burst(126, 64, 5, 1, 1.0)
 
     # ---------------- 静态景 ----------------
     def _build_bg(self):
         from core.canvas import Canvas
-        bg = Canvas(self.cv.w, self.cv.h)
+        w, h = self.cv.w, self.cv.h
+        bg = Canvas(w, h)
         random.seed(23)
         for i in range(14):
             x = random.randint(4, 235)
-            y = random.randint(4, 86)
+            y = random.randint(4, 96)
             bg.px(x, y, self.c_star_d2 if (i & 3) == 0 else self.c_star_d)
-        self._gate(bg)
-        self._house(bg)
+        # 建筑整体下移：牌坊 +24px、村屋 +20px，把上方天空让给烟花。
+        # 先在多 24 行的临时画布上按原坐标画，再用透明 blit 错位贴回；
+        # 黑=透明，星星不会被覆盖；柱子/墙体原本画到画面底边，下移后依然到底。
+        lay = Canvas(w, h + 24)
+        self._gate(lay)
+        bg.blit_key(0, 24, lay.buf, w, h + 24)
+        lay.clear()
+        self._house(lay)
+        bg.blit_key(0, 20, lay.buf, w, h + 24)
         self.bg = bg.buf
 
     def _gate(self, bg):
@@ -506,12 +515,12 @@ class Theme:
     def _launch(self, kind=None):
         if random.random() < 0.42:
             x = random.randint(154, 200)
-            y = 124.0
-            ty = float(random.randint(52, 98))
+            y = 148.0
+            ty = float(random.randint(44, 110))
         else:
             x = random.randint(108, 150)
             y = 234.0
-            ty = float(random.randint(46, 88))
+            ty = float(random.randint(40, 104))
         if kind is None:
             kind = self.next_kind
             self.next_kind = (self.next_kind + 1) % 9
