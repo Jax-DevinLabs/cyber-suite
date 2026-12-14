@@ -246,7 +246,12 @@ def run_theme(cv, disp, bridge, root, tid, saved, fps=FPS):
             _snap_pending[0] = False
             if _DISPM2 is not None:
                 _DISPM2.MIRROR_ENABLED = False
-        bridge.loop(t0)
+        # 网络层任何意外都不能把主题带走（bridge.loop 里有一堆 socket 操作，
+        # 一旦抛出来就会冲出主循环 → 回退默认主题，老板看到的就是"自己乱切"）
+        try:
+            bridge.loop(t0)
+        except Exception as e:
+            print("[http] loop err", repr(e))
         frame += 1
 
         # ---- 5. 帧率对齐 ----

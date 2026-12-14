@@ -46,34 +46,16 @@ h1{font-size:19px;color:#5ecfeb;letter-spacing:2px;margin:6px 0 16px}
 <div id="msg"></div>
 <script>
 var st=document.getElementById('st'),msg=document.getElementById('msg');
-var all=[],cur='';
+var all=[],cur='',want='',wantTs=0,lastKey='',ticks=0;
 function upd(s){st.textContent='生物 '+s.count+'   珊瑚 '+s.coral+'   食物 '+s.food+'   信号 '+s.rssi+'dBm'}
 function flash(t){msg.textContent=t;setTimeout(function(){msg.textContent=''},900)}
-function refresh(){fetch('/api/state',{cache:'no-store'}).then(r=>r.json()).then(upd).catch(()=>{})}
-function post(u){fetch(u,{method:'POST',cache:'no-store'}).then(r=>r.json()).then(function(){refresh()}).catch(()=>{})}
+function refresh(){fetch('/api/state?_='+Date.now(),{cache:'no-store'}).then(function(r){return r.json()}).then(upd).catch(function(){})}
+function post(u){fetch(u,{method:'POST',cache:'no-store'}).then(function(r){return r.json()}).then(function(){refresh()}).catch(function(){})}
 function tap(el,u,tip){
   if(el._busy)return; el._busy=1;
   el.style.opacity='0.55';
   if(tip)flash(tip);
-  fetch(u,{method:'POST',cache:'no-store'}).then(r=>r.json()).then(function(){refresh()}).catch(()=>{}).then(function(){setTimeout(function(){el._busy=0;el.style.opacity='1'},140)})
-}
-function loadThemes(){
-  fetch('/api/themes',{cache:'no-store'}).then(r=>r.json()).then(function(d){
-    all=d.themes||[];cur=d.cur||'';
-    var h='';
-    for(var i=0;i<all.length;i++){
-      var t=all[i];
-      h+='<div class="btn'+(t.id==cur?' on':'')+'" onclick="setTheme(\\''+t.id+'\\')">'+t.name+'</div>';
-    }
-    document.getElementById('themes').innerHTML=h;
-    renderActs();
-  }).catch(function(){});
-}
-function setTheme(id){
-  if(id==cur)return;
-  post('/api/theme?id='+id);
-  flash('切换到 '+id+'…');
-  cur=id;loadThemes();
+  fetch(u+'&_='+Date.now(),{method:'POST',cache:'no-store'}).then(function(r){return r.json()}).then(function(){refresh()}).catch(function(){}).then(function(){setTimeout(function(){el._busy=0;el.style.opacity='1'},140)})
 }
 function renderActs(){
   var t=null;
@@ -86,13 +68,75 @@ function renderActs(){
   }
   document.getElementById('acts').innerHTML=h||'<span style="color:#5a6a7c;font-size:13px">该主题无操作</span>';
 }
+function applyUI(){
+  var h='';
+  for(var i=0;i<all.length;i++){
+    var t=all[i];
+    h+='<div class="btn'+(t.id==cur?' on':'')+'" onclick="setTheme(\\''+t.id+'\\')">'+t.name+'</div>';
+  }
+  document.getElementById('themes').innerHTML=h;
+  renderActs();
+}
+function loadThemes(){
+  fetch('/api/themes?_='+Date.now(),{cache:'no-store'}).then(function(r){return r.json()}).then(function(d){
+    all=d.themes||[];
+    // 关键：刚点的主题（want）在板子切好之前，界面必须保持 want，不能弹回去。
+    // 原来这里是 cur=d.cur 无条件覆盖；而 GET /api/themes 可能比 POST /api/theme
+    // 先到板子 → 拿到旧 cur → 高亮和操作区永远停在旧主题上（重载页面才恢复）。
+    // 这就是"切到 A 但界面还是 B 的操作页"的真正原因。
+    if(want){
+      if(d.cur==want || (Date.now()-wantTs)>5000){ want=''; cur=d.cur; }
+      else { cur=want; }
+    } else {
+      cur=d.cur||'';
+    }
+    var key=cur+'|'+all.length+'|'+(all.length?JSON.stringify(all):'');
+    if(key!=lastKey){ lastKey=key; applyUI(); }
+  }).catch(function(){});
+}
+function setTheme(id){
+  if(id==cur)return;
+  want=id; wantTs=Date.now(); cur=id;
+  applyUI();          // all 里本来就有每个主题的 actions → 点完立刻就是该主题的操作界面，不等网络
+  flash('切换到 '+id+'…');
+  post('/api/theme?id='+id);
+}
 loadThemes();
-(function loop(){if(!document.hidden)refresh();setTimeout(loop,900)})()
+(function loop(){
+  if(!document.hidden){
+    refresh();
+    ticks++;
+    if(ticks%2==0) loadThemes();   // 每 1.8s 和板子对一次账，切错了也能自愈
+  }
+  setTimeout(loop,900)
+})()
 </script></body></html>"""
 
 STAT_JSON = b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n'
 OK_JSON = STAT_JSON
 NOTFOUND = b"HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n"
+
+
+def _read_more(c, buf, block_ms=0):
+    """读一次 socket，追加到 buf。
+
+    block_ms > 0：最多阻塞等这么久（新连接的首包，通常数据已在缓冲区）
+    block_ms = 0：非阻塞（续读，没数据就下一帧再来）
+    返回 (累积字节, 对端是否已关闭)
+    """
+    try:
+        c.settimeout(block_ms / 1000.0 if block_ms > 0 else 0)
+    except Exception:
+        return buf, True
+    try:
+        d = c.recv(768)
+    except OSError:
+        return buf, False          # 还没数据（EAGAIN / 超时）：不算断开
+    except Exception:
+        return buf, True
+    if not d:
+        return buf, True           # 对端主动关闭
+    return buf + d, False
 
 
 class HttpBridge(Bridge):
@@ -103,6 +147,7 @@ class HttpBridge(Bridge):
         self.ip = "0.0.0.0"
         self.rssi = 0
         self._last_srv = -1000
+        self._pend = []            # 还没收全请求的连接 [(socket, 截止ms, 已收字节)]
         self.stat_fn = None        # 主题 state 回调（main 注入）
         wc = (cfg or {}).get("wifi") or {}
         ssid = wc.get("ssid", "")
@@ -168,43 +213,79 @@ class HttpBridge(Bridge):
         return self.sock is not None
 
     def loop(self, now_ms):
+        # 监听 socket 掉了就重建：原来只在 __init__ 里建一次，
+        # 一旦 bind/accept 出问题整个管理页就永久失联，只能复位板子。
         if self.sock is None:
+            if now_ms - self._last_srv < 2000:
+                return
+            self._last_srv = now_ms
+            self._serve()
             return
         # 20ms 节流 + 一次最多处理 4 个并发连接
         # （浏览器会同时开 /api/state 轮询 + 点击 POST + 首屏资源；原来每帧只处理 1 个 → 明显排队卡顿）
         if now_ms - self._last_srv < 20:
             return
         self._last_srv = now_ms
+
+        # ---- 1. 续读上一帧没收全的连接 ----
+        # 原来 recv 20ms 拿不到完整请求就当"空请求"直接 close，客户端收到
+        # "connection closed without response"，浏览器 fetch 直接失败、被页面
+        # 的 .catch 静默吞掉 → 表现就是"点了切主题没反应 / 界面不动"。
+        # 现在给 300ms 续读窗口，慢握手/分片到达也能回包。
+        keep = []
+        reqs = []
+        pend = self._pend
+        self._pend = []
+        for item in pend:
+            c = item[0]
+            dl = item[1]
+            buf = item[2]
+            buf, dead = _read_more(c, buf)
+            if b"\r\n" in buf:
+                reqs.append((c, buf))
+            elif dead or now_ms > dl:
+                try:
+                    c.close()
+                except Exception:
+                    pass
+            else:
+                keep.append((c, dl, buf))
+
+        # ---- 2. 接受新连接 ----
         for _slot in range(4):
             try:
                 r, _, _ = select.select([self.sock], [], [], 0)
             except Exception:
-                return
+                break
             if not r:
-                return
+                break
             try:
                 c, _addr = self.sock.accept()
             except OSError:
-                return
+                break
             try:
-                c.settimeout(0.02)
-                try:
-                    c.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-                except Exception:
-                    pass
-                req = c.recv(768)
+                c.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             except Exception:
+                pass
+            buf, dead = _read_more(c, b"", 20)      # 首包最多等 20ms
+            if b"\r\n" in buf:
+                reqs.append((c, buf))
+            elif dead:
                 try:
                     c.close()
                 except Exception:
                     pass
-                continue
-            if not req:
+            elif len(keep) < 6:
+                keep.append((c, now_ms + 300, buf))  # 留到下一帧接着收
+            else:
                 try:
                     c.close()
                 except Exception:
                     pass
-                continue
+        self._pend = keep
+
+        # ---- 3. 回包 ----
+        for c, req in reqs:
             try:
                 line = req.split(b"\r\n", 1)[0].decode()
                 parts = line.split(" ")
