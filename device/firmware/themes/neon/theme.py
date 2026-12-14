@@ -462,10 +462,12 @@ class Theme:
             f.update(dt)
         alive = []
         for fd in FOODS:
-            fd[1] += 0.28 * dt * 8
+            fd[1] += 3.0 * dt * 8     # 下落约 0.79px/帧 ≈ 9 秒落底（原 0.074px/帧要 100 秒，会堆积压制帧率）
             if fd[1] < seabed(fd[0]) - 3 and not fd[2]:
                 alive.append(fd)
         FOODS[:] = alive
+        if len(FOODS) > 20:          # 上限 20：每颗食物每帧都要画 glow，过多会压帧率
+            FOODS[:] = FOODS[-40:]
         if random.random() < 0.03:
             BUBBLES.append([15 + random.randint(0, W - 60), H - 12, random.randint(1, 2), random.uniform(8, 16)])
         for b in BUBBLES:
