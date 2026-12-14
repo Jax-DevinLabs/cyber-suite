@@ -1,0 +1,123 @@
+# -*- coding: utf-8 -*-
+# core/display.py —— 屏幕驱动（唯一知道引脚和 ST7789 命令的地方）
+#
+# 换屏方案时只改这个文件。主题和画布完全不知道屏幕长什么样。
+
+from machine import Pin, SPI
+import time
+
+# viper 散播：连续 data → MIRROR 的 stride 矩形（诊断镜像累积，逐行 Python 太慢）
+try:
+    import micropython
+
+    @micropython.viper
+    def _scatter(dst, dx0: int, dy0: int, stride: int, src, uw: int, uh: int):
+        pd = ptr8(dst)
+        ps = ptr8(src)
+        rowb = uw << 1
+        r = 0
+        while r < uh:
+            do = (dy0 + r) * stride + (dx0 << 1)
+            so = r * rowb
+            c = 0
+            while c < rowb:
+                pd[do + c] = ps[so + c]
+                c += 1
+            r += 1
+except Exception:
+    def _scatter(dst, dx0, dy0, stride, src, uw, uh):
+        rowb = uw << 1
+        for r in range(uh):
+            do = (dy0 + r) * stride + (dx0 << 1)
+            dst[do:do + rowb] = src[r * rowb:(r + 1) * rowb]
+
+# ---------------- 屏幕与接线（改这里）----------------
+# 全部落在开发板左排连续 6 孔（RST 按钮下方）：
+# 屏脚顺序 → 板子孔位：SCL→4  SDA→5  RST→6  DC→7  CS→15  BL→16
+PIN_SCK  = 4
+PIN_MOSI = 5
+PIN_RST  = 6       # 没接复位线改 -1
+PIN_DC   = 7
+PIN_CS   = 15
+PIN_BL   = 16
+SPI_BAUD = 40000000
+
+MADCTL = 0x00      # 发紫/镜像时试 0x70 / 0xC0 / 0x08
+MIRROR = None      # 诊断用：push_rect 同时写进该缓冲（=屏幕应有内容镜像）
+INVERT = True
+# ------------------------------------------------------
+
+
+class Display:
+    def __init__(self, w, h, xstart=0, ystart=0):
+        self.w = w; self.h = h
+        self.xstart = xstart; self.ystart = ystart
+        self.spi = SPI(1, baudrate=SPI_BAUD, sck=Pin(PIN_SCK), mosi=Pin(PIN_MOSI))
+        self.cs = Pin(PIN_CS, Pin.OUT, value=1)
+        self.dc = Pin(PIN_DC, Pin.OUT, value=0)
+        self.rst = Pin(PIN_RST, Pin.OUT, value=1) if PIN_RST >= 0 else None
+        self.bl = Pin(PIN_BL, Pin.OUT, value=1)
+        self.reset()
+        self.init()
+
+    def reset(self):
+        if self.rst:
+            self.rst.value(0); time.sleep_ms(20)
+            self.rst.value(1); time.sleep_ms(120)
+
+    def cmd(self, c, data=None):
+        self.cs.value(0); self.dc.value(0)
+        self.spi.write(bytes([c]))
+        if data is not None:
+            self.dc.value(1); self.spi.write(bytes(data))
+        self.cs.value(1)
+
+    def init(self):
+        self.cmd(0x01); time.sleep_ms(120)
+        self.cmd(0x11); time.sleep_ms(120)
+        self.cmd(0x3A, [0x55])                      # RGB565
+        self.cmd(0x36, [MADCTL])
+        self.cmd(0x2A, [0, self.xstart, 0, self.xstart + self.w - 1])
+        self.cmd(0x2B, [0, self.ystart, 0, self.ystart + self.h - 1])
+        if INVERT: self.cmd(0x21)
+        self.cmd(0x13); time.sleep_ms(10)
+        self.cmd(0x29); time.sleep_ms(120)
+
+    def push_rect(self, x, y, w, h, data):
+        """窗口 blit：设窗口 + 推数据（C 级 SPI，绕过帧缓冲）
+        data = w*h*2 字节 RGB565 连续数据"""
+        xs = self.xstart + x
+        ys = self.ystart + y
+        xe = xs + w - 1
+        ye = ys + h - 1
+        self.cmd(0x2A, [xs >> 8, xs & 0xFF, xe >> 8, xe & 0xFF])
+        self.cmd(0x2B, [ys >> 8, ys & 0xFF, ye >> 8, ye & 0xFF])
+        self.cs.value(0); self.dc.value(0)
+        self.spi.write(bytes([0x2C]))
+        self.dc.value(1)
+        self.spi.write(data)
+        self.cs.value(1)
+        global MIRROR
+        if MIRROR is None:
+            MIRROR = bytearray(self.w * self.h * 2)
+        if MIRROR is not None:
+            _scatter(MIRROR, x, y, self.w * 2, data, w, h)
+
+    def show(self, buf):
+        # 重设全屏窗口（push_rect 会改窗口，不重设则整帧推进旧的小窗口=花屏）
+        self.cmd(0x2A, [0, self.xstart >> 8, 0, (self.xstart + self.w - 1) & 0xFF])
+        self.cmd(0x2B, [0, self.ystart >> 8, 0, (self.ystart + self.h - 1) & 0xFF])
+        self.cs.value(0); self.dc.value(0)
+        self.spi.write(bytes([0x2C]))
+        self.dc.value(1); self.spi.write(buf)
+        self.cs.value(1)
+        global MIRROR
+        if MIRROR is None:
+            MIRROR = bytearray(self.w * self.h * 2)
+        MIRROR[:] = buf
+
+    def backlight(self, on=True):
+        try:
+            self.bl.value(1 if on else 0)
+        except Exception:
+            pass

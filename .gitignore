@@ -1,0 +1,32 @@
+out/
+_待删除/
+__pycache__/
+*.pyc
+node_modules/
+dist/
+build/
+.vite/
+.cache/
+
+# 设备运行时配置（每台设备自己生成）
+cfg.json
+
+# 二进制与包体（由脚本归档到 releases/，不进版本库）
+*.bin
+*.ctheme
+*.uf2
+
+# 压缩包与素材草稿
+*.zip
+*.tmp
+*.log
+
+# 第三方克隆仓库（只读参考，不入库）
+docs/refs/github/
+
+# 封版快照必须完整入库（含精灵 bin），否则备份不完整无法回滚
+!device/releases/**/*.bin
+!device/releases/**/*.ctheme
+
+# 预览 GIF（网页展示用，板子不读）
+*.gif
