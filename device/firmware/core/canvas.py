@@ -81,6 +81,35 @@ try:
             i += 1
 
     @micropython.viper
+    def _fast_blit_add(dst, doff: int, src, soff: int, npix: int):
+        # 霓虹叠加：RGB565 逐通道饱和相加。黑(0)跳过 → 不发黑方块，
+        # 两条发光线重叠时变亮（叠加而不是遮挡），暗辉光只轻推底色。
+        pd = ptr8(dst)
+        ps = ptr8(src)
+        d = doff
+        o = soff
+        i = 0
+        while i < npix:
+            j = i * 2
+            hi = ps[o + j]
+            lo = ps[o + j + 1]
+            if hi != 0 or lo != 0:
+                v = (hi << 8) | lo
+                b0 = pd[d + j]
+                b1 = pd[d + j + 1]
+                cv = (b0 << 8) | b1
+                r = ((cv >> 11) & 31) + ((v >> 11) & 31)
+                g = ((cv >> 5) & 63) + ((v >> 5) & 63)
+                b = (cv & 31) + (v & 31)
+                if r > 31: r = 31
+                if g > 63: g = 63
+                if b > 31: b = 31
+                nv = (r << 11) | (g << 5) | b
+                pd[d + j] = nv >> 8
+                pd[d + j + 1] = nv & 0xFF
+            i += 1
+
+    @micropython.viper
     def _fast_extract(dst, src, srow0: int, stride: int, uw: int, uh: int):
         # 从 src 提取 uw×uh 矩形（行间 stride 字节，连续写到 dst）
         pd = ptr8(dst)
@@ -147,6 +176,24 @@ except Exception:
                 dj = (pd + i) << 1
                 dst[dj] = src[j]
                 dst[dj + 1] = src[j + 1]
+
+    def _fast_blit_add(dst, doff, src, soff, npix):
+        # 纯 Python：逐通道饱和相加（PC 模拟器路径）
+        pd = doff
+        ps = soff
+        for i in range(npix):
+            j = i * 2
+            vh = src[ps + j]
+            vl = src[ps + j + 1]
+            if vh or vl:
+                v = (vh << 8) | vl
+                o = (dst[pd + j] << 8) | dst[pd + j + 1]
+                r = min(31, ((o >> 11) & 31) + ((v >> 11) & 31))
+                g = min(63, ((o >> 5) & 63) + ((v >> 5) & 63))
+                b = min(31, (o & 31) + (v & 31))
+                nv = (r << 11) | (g << 5) | b
+                dst[pd + j] = nv >> 8
+                dst[pd + j + 1] = nv & 0xFF
 
     def _fast_extract(dst, src, srow0, stride, uw, uh):
         # 纯 Python：从 src 提取 uw×uh 矩形（行间 stride 字节）到 dst
@@ -301,6 +348,31 @@ class Canvas:
         s0 = sy0 * srow + sx0 * 2
         for r in range(h2):
             _fast_blit_alpha(self.buf, d0 + r * row, src, s0 + r * srow, w2, key)
+
+    def blit_add(self, dx, dy, src, sw, sh):
+        """把 sw×sh 的 RGB565 小图逐通道饱和叠加到 (dx,dy)；黑=透明。
+
+        霓虹/发光类主题用它做"线叠线"合成：重叠处更亮，不会切出黑底方块。
+        """
+        x0 = dx; y0 = dy; sx0 = 0; sy0 = 0
+        if x0 < 0:
+            sx0 = -x0; x0 = 0
+        if y0 < 0:
+            sy0 = -y0; y0 = 0
+        w2 = sw - sx0
+        if w2 > self.w - x0:
+            w2 = self.w - x0
+        h2 = sh - sy0
+        if h2 > self.h - y0:
+            h2 = self.h - y0
+        if w2 <= 0 or h2 <= 0:
+            return
+        row = self.w * 2
+        srow = sw * 2
+        d0 = y0 * row + x0 * 2
+        s0 = sy0 * srow + sx0 * 2
+        for r in range(h2):
+            _fast_blit_add(self.buf, d0 + r * row, src, s0 + r * srow, w2)
 
     def disc(self, cx, cy, r, c):
         """实心圆"""

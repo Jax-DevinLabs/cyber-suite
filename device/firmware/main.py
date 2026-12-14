@@ -114,9 +114,14 @@ def run_theme(cv, disp, bridge, root, tid, saved, fps=FPS):
         bridge.stat_fn = theme.state
     except Exception:
         pass
-    # 预览台拉帧：直接返回正在显示的帧缓冲（自管推屏的主题没有整帧缓冲，给 None）
+    # 预览台拉帧：优先用主题自己的整帧缓冲（neon 等 custom_show 主题已有 fb），
+    # 否则用通用 cv.buf；都拿不到才给 None。不额外分配内存。
     try:
-        bridge.frame_fn = None if getattr(theme, "custom_show", False) else (lambda: cv.buf)
+        _fb = getattr(theme, "fb", None)
+        if _fb is not None:
+            bridge.frame_fn = lambda: _fb
+        else:
+            bridge.frame_fn = None if getattr(theme, "custom_show", False) else (lambda: cv.buf)
     except Exception:
         pass
     # 主题可选的 actions()：管理页按钮跟着主题状态变（如「召唤」↔「送走」）

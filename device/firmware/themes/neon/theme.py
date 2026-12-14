@@ -27,12 +27,27 @@ except Exception:
     pass
 
 try:
-    from core.canvas import _fast_blit, _fast_blit_alpha, _fast_extract
+    from core.canvas import _fast_blit, _fast_blit_alpha, _fast_blit_add, _fast_extract
 except ImportError:
     def _fast_blit(dst, doff, src, soff, n):
         for i in range(n):
             dst[(doff + i) * 2] = src[(soff + i) * 2]
             dst[(doff + i) * 2 + 1] = src[(soff + i) * 2 + 1]
+
+    def _fast_blit_add(dst, doff, src, soff, npix):
+        pd = doff; ps = soff
+        for i in range(npix):
+            j = i * 2
+            vh = src[ps + j]; vl = src[ps + j + 1]
+            if vh or vl:
+                v = (vh << 8) | vl
+                o = (dst[pd + j] << 8) | dst[pd + j + 1]
+                r = min(31, ((o >> 11) & 31) + ((v >> 11) & 31))
+                g = min(63, ((o >> 5) & 63) + ((v >> 5) & 63))
+                b = min(31, (o & 31) + (v & 31))
+                nv = (r << 11) | (g << 5) | b
+                dst[pd + j] = nv >> 8
+                dst[pd + j + 1] = nv & 0xFF
 
     def _fast_blit_alpha(dst, doff, src, soff, npix, key):
         hi = (key >> 8) & 0xFF; lo = key & 0xFF
@@ -99,14 +114,15 @@ BLACK6 = bytes(6 * 6 * 2)
 BLACK4 = bytes(4 * 4 * 2)
 
 def seabed(x):
-    return 222   # 平面海床（原正弦起伏 ±4 会让贴底生物显得飘）
+    # 缓弯海床：两条低频正弦叠加，幅度 ±5；贴底生物 y 跟着走，不再像贴一条直线
+    return int(219.0 + 3.4 * math.sin(x * 0.026) + 1.8 * math.sin(x * 0.061 + 1.1))
 
 class Fish:
     def __init__(self, kind, x, y, idx):
         self.kind = kind                      # fish_0 / jelly / crab / star / seahorse
         self.idx = idx
         self.x = float(x); self.y = float(y)
-        self.motion = 1 if kind.startswith("jelly") else (2 if kind in ("crab", "star", "snail") else (3 if kind == "seahorse" else (4 if kind == "ray" else 0)))
+        self.motion = 1 if kind.startswith("jelly") else (2 if kind in ("crab", "snail") else (5 if kind == "star" else (3 if kind == "seahorse" else (4 if kind == "ray" else 0))))
         self.phase = random.uniform(0, PHASES)
         self.speed = random.uniform(3.2, 7.2) if self.motion == 0 else random.uniform(1.6, 4)
         self.dir = 1 if random.random() < 0.5 else -1
@@ -119,6 +135,7 @@ class Fish:
         self.size = 1 if random.random() < 0.6 else (0 or 1)
         self.mouth = 0
         self.chew = 0.0
+        self.turn = 0.0          # 鳐鱼转身计时（>0 时贴收翼转身精灵）
 
     def update(self, dt):
         global _OTHERS
@@ -158,17 +175,36 @@ class Fish:
             self.y += math.sin(tm * 0.9 + self.phase) * 2.2 * dt * 8
             self.x += math.sin(tm * 0.35 + self.phase * 1.7) * 0.7 * dt * 8
         elif self.motion == 4:
-            # 鳐鱼：平滑滑翔（缓慢上下起伏 + 匀速水平巡游，不追食不倾斜）
+            # 鳐鱼：平滑滑翔 + 到边收翼转身（转身 0.75s 用专门的三帧姿态）
             self.y += math.sin(tm * 0.7 + self.phase) * 1.6 * dt * 8
-            self.x += self.dir * self.speed * 0.55 * dt * 8
-            if self.x < 34:
-                self.x = 34; self.dir = 1
-            elif self.x > W - 34:
-                self.x = W - 34; self.dir = -1
+            if self.turn > 0:
+                self.turn -= dt
+                self.y -= 0.35 * dt * 8          # 转身时轻轻抬头
+                if self.turn <= 0:
+                    self.turn = 0.0
+                    self.dir = -self.dir
+            else:
+                self.x += self.dir * self.speed * 0.55 * dt * 8
+                if self.x < 40:
+                    self.x = 40; self.turn = 0.75
+                elif self.x > W - 40:
+                    self.x = W - 40; self.turn = 0.75
             if self.y < 46:
                 self.y = 46
             elif self.y > 162:
                 self.y = 162
+        elif self.motion == 5:
+            # 海星：悬在水中缓慢漂浮（不再贴底爬），上下呼吸 + 轻微横向漂移
+            self.y += math.sin(tm * 0.75 + self.phase) * 1.1 * dt * 8
+            self.x += math.cos(tm * 0.42 + self.phase) * 0.55 * dt * 8
+            if self.x < 30:
+                self.x = 30
+            elif self.x > W - 30:
+                self.x = W - 30
+            if self.y < 62:
+                self.y = 62
+            elif self.y > 172:
+                self.y = 172
         else:
             best = None; bd = 1000.0
             for fd in FOODS:
@@ -245,6 +281,10 @@ class Fish:
             self.y = 202
 
     def sprite_key(self):
+        if self.motion == 4 and self.turn > 0:
+            ti = int((0.75 - self.turn) / 0.25)
+            if ti > 2: ti = 2
+            return "ray_T_%d_%d" % (self.dir, ti)
         if self.mouth > 0.05:
             return "%s_%d_M" % (self.kind, self.dir)   # 抢食张嘴帧
         if self.kind.startswith("fish"):
@@ -405,9 +445,9 @@ class Theme:
         self.fish = []
         global _FISH_LIST
         # 初始生物：3 条鱼（颜色不重复）+ 2 只水母（不同色）+ 海马/海星/螃蟹
-        kinds = ["fish_0", "fish_1", "fish_2", "jelly_0", "jelly_1", "seahorse", "star", "crab", "ray"]
-        conf = [(55, 55), (150, 45), (120, 110), (165, 95),
-                (85, 120), (75, 150), (190, 178), (115, 196), (45, 75)]
+        kinds = ["fish_0", "fish_1", "jelly_0", "jelly_1", "seahorse", "star", "crab", "ray"]
+        conf = [(55, 55), (150, 45), (165, 95), (85, 120),
+                (75, 150), (190, 128), (115, 196), (45, 75)]
         for i, k in enumerate(kinds):
             self.fish.append(Fish(k, conf[i][0], conf[i][1], i))
         _FISH_LIST = self.fish
@@ -490,22 +530,10 @@ class Theme:
 
     def draw(self, cv):
         disp = self.disp
-        if disp is None:
-            cv.buf[:] = self.bg
-            mv = memoryview(self.spr) if self.spr else None
-            if mv:
-                self.fish.sort(key=lambda f: f.y)
-                for f in self.fish:
-                    blit_sprite(cv, self.spr, f.sprite_key(), f.x, f.y, mv)
-            for b in BUBBLES:
-                cv.circle(int(b[0]), int(b[1]), int(b[2]), C_BUBBLE)
-            for fd in FOODS:
-                cv.glow(int(fd[0]), int(fd[1]), C_FOOD, 0x3922)
-            return
         bg = self.bg
         row = W * 2
         self.fc = getattr(self, "fc", 0) + 1
-        # ---- 动态层整帧重建 fb（CPU 快，PSRAM）----
+        # ---- 动态层整帧重建 fb（预览台与真机同一条路径，避免两边效果不一致）----
         fb = self.fb
         fb[:] = bg
         # 水草带（当前相位）叠加（海床线上方的水草，鱼在其前面游过）
@@ -527,8 +555,8 @@ class Theme:
                 for r in range(h2):
                     d = (py + r) * row + px * 2
                     ss = off2 + r * (w2 * 2)
-                    _fast_blit_alpha(fb, d, mv2, ss, w2, 0)
-        # 鱼：按 y 深度排序，透明 blit 到 fb（透明像素跳过 → 线叠线不切块）
+                    _fast_blit_add(fb, d, mv2, ss, w2)
+        # 鱼：按 y 深度排序，饱和叠加到 fb（黑=透明，重叠处更亮，不切黑方块）
         if self.spr:
             mv = memoryview(self.spr)
             self.fish.sort(key=lambda f: f.y)
@@ -545,7 +573,7 @@ class Theme:
                 for r in range(h2):
                     d = (py + r) * row + px * 2
                     ss = off2 + r * frow
-                    _fast_blit_alpha(fb, d, mv, ss, w2, 0)
+                    _fast_blit_add(fb, d, mv, ss, w2)
         # 气泡 / 食物画到 fb（整帧重建，无需记录旧位置）
         for b in BUBBLES:
             bx = int(b[0]); by = int(b[1])
@@ -556,7 +584,10 @@ class Theme:
             if 2 <= fx <= W - 4 and 2 <= fy <= H - 4:
                 _glow_fb(fb, fx, fy, C_FOOD, 0x3922)
         # 整帧推送（80MHz 下比 dirty push_rect 更快，且省掉 dirty 计算的内存分配）
-        disp.show_fast(fb)
+        if disp is not None:
+            disp.show_fast(fb)
+        else:
+            cv.buf[:] = fb
 
     def command(self, cmd):
         global _FISH_LIST

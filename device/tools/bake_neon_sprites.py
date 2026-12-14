@@ -70,8 +70,8 @@ for _i in range(21):
 CRAB_EYE_STALKS = [((-3.5, -5), (-3.5, -8.5)), ((3.5, -5), (3.5, -8.5))]
 CRAB_EYE_POS = [(-3.5, -9), (3.5, -9)]
 # 4 条腿：从甲壳两侧向外下伸（腿尖到 +9，贴住精灵底边不悬空）
-CRAB_LEGS = [((-9, 1), (-12.5, 6)), ((-8, 3.5), (-10.5, 9)),
-             ((8, 3.5), (10.5, 9)), ((9, 1), (12.5, 6))]
+CRAB_LEGS = [((-9, 1), (-11.5, 5), (-14.5, 8.5)), ((-8, 3.5), (-9.5, 7.5), (-10.5, 10.5)),
+             ((8, 3.5), (9.5, 7.5), (10.5, 10.5)), ((9, 1), (11.5, 5), (14.5, 8.5))]
 # 2 只大钳：上臂 + 明显张开的钳口（V 形）
 CRAB_CLAWS = [((9.5, -2), (13, -5)), ((-9.5, -2), (-13, -5))]
 CRAB_CLAW_JAWS = [((13, -5), (15.5, -6.5)), ((13, -5), (15, -2.5)),
@@ -183,14 +183,18 @@ def lines_for(kind, phase):
                 d.line([(x0, CY + 2.2), (x0 + 0.5 * mirror, CY + 3), (x0 + 0.8 * mirror, CY + 2.2)],
                        fill=(r, g, b, 255), width=1)
     if kind == "crab":
-        # 相位微动：腿/钳轻微伸缩（4 对腿 + 开口钳）
+        # 四条腿走二次曲线（折线有"铁丝感"），左右交替抬起落下；钳口随相位张合
         wob = math.sin(phase * math.pi / 6) * 0.8
-        legs = [((a[0], a[1]), (b[0] + wob * (1 if b[0] > 0 else -1), b[1] + wob)) for a, b in CRAB_LEGS]
+        out = [(CRAB_BODY, 1)] + [([a, b], 0) for a, b in CRAB_EYE_STALKS]
+        for li, (a, b, c) in enumerate(CRAB_LEGS):
+            lift = max(0.0, math.sin(phase * math.pi / 3 + li * 1.6)) * 2.2
+            side = -1.0 if c[0] < 0 else 1.0
+            b2 = (b[0] + side * lift * 0.35, b[1] - lift * 0.5)
+            c2 = (c[0] + side * (lift * 0.9 + wob), c[1] - lift * 1.2)
+            out.append((quad(a, b2, c2, 5), 0))
         claws = [((a[0], a[1]), (b[0], b[1] + wob * 0.5)) for a, b in CRAB_CLAWS]
         jaws = [((a[0], a[1]), (b[0], b[1] + wob * 0.4)) for a, b in CRAB_CLAW_JAWS]
-        return ([(CRAB_BODY, 1)] + [([a, b], 0) for a, b in CRAB_EYE_STALKS] +
-                [([a, b], 0) for a, b in legs] + [([a, b], 0) for a, b in claws] +
-                [([a, b], 0) for a, b in jaws])
+        return out + [([a, b], 0) for a, b in claws] + [([a, b], 0) for a, b in jaws]
     if kind == "star":
         return [(STAR_OUT, 1), (STAR_IN, 1)]
     if kind == "ray":
@@ -199,7 +203,7 @@ def lines_for(kind, phase):
         ph = phase * math.pi / 2
         body = []
         for x, y in RAY_BODY:
-            w = math.sin(ph - x * 0.16) * (abs(x) / 15.0) * 3.6
+            w = math.sin(ph - x * 0.16) * (abs(x) / 15.0) * 5.2
             body.append((x, y + w))
         tail = []
         for i, (x, y) in enumerate(RAY_TAIL):
@@ -270,7 +274,23 @@ def render_coral(ctype):
     return im.resize((SPR_W, SPR_H), Image.LANCZOS)
 
 
-def render_sprite(name, phase, mirror, color, mouth=False, tilt=0.0):
+def lines_for_ray_turn(phase):
+    """鳐鱼转身三帧：双翼向尾收拢、尾鞭向转身侧甩出（不靠整图镜像硬翻）"""
+    f = math.sin(math.pi * (phase + 1) / 4.0)      # 0.71 / 1 / 0.71
+    side = -1.0 if phase < 2 else 1.0
+    body = []
+    for x, y in RAY_BODY:
+        body.append((x * (1.0 - 0.25 * f), y * (1.0 - 0.40 * f) + side * f * 1.2))
+    tail = []
+    for i, (x, y) in enumerate(RAY_TAIL):
+        tail.append((x * 0.92, y + side * f * (2.0 + i * 0.9)))
+    fin_top = [(11, -4), (14, -7), (17, -6), (15, -3)]
+    fin_bot = [(11, 4), (14, 7), (17, 6), (15, 3)]
+    fold = lambda pts: [(x * (1.0 - 0.3 * f), y * (1.0 - 0.35 * f)) for x, y in pts]
+    return [(body, 1), (tail, 0), (fold(fin_top), 1), (fold(fin_bot), 1)]
+
+
+def render_sprite(name, phase, mirror, color, mouth=False, tilt=0.0, turn=False):
     """PIL 画一只 → RGBA 图（2x 超采样，缩小后抗锯齿+柔和辉光）"""
     kind = name.split("_")[0]      # fish_0 → fish
     SS = 3
@@ -278,7 +298,7 @@ def render_sprite(name, phase, mirror, color, mouth=False, tilt=0.0):
     d = _SD(ImageDraw.Draw(im), SS)
     r, g, b = (color >> 11 & 31) * 255 // 31, (color >> 5 & 63) * 255 // 63, (color & 31) * 255 // 31
     dim = (r * 35 // 100, g * 35 // 100, b * 35 // 100)      # 暗光晕色
-    for pt_list, _ in lines_for(kind, phase):
+    for pt_list, _ in (lines_for_ray_turn(phase) if turn else lines_for(kind, phase)):
         pts = [(CX + x * (mirror if True else 1), CY + y) for x, y in pt_list]
         d.line(pts, fill=dim + (255,), width=3)              # 光晕层（粗暗线）
         d.line(pts, fill=(r, g, b, 255), width=1)            # 亮芯
@@ -369,6 +389,13 @@ def main():
                         data, w2, h2, bx2, by2 = to_rgb565_segs(im)
                         key = "%s_%d_%d" % (name, mirror, ph)
                         index[key] = (w2, h2, len(blob), bx2, by2)
+                        blob += data
+            if kind == "ray":
+                for mirror in (1, -1):
+                    for ph in range(3):
+                        im = render_sprite(name, ph, mirror, c, turn=True)
+                        data, w2, h2, bx2, by2 = to_rgb565_segs(im)
+                        index["ray_T_%d_%d" % (mirror, ph)] = (w2, h2, len(blob), bx2, by2)
                         blob += data
             # 鱼额外烘：张嘴帧（抢食时用，相位 0）
             if kind == "fish":

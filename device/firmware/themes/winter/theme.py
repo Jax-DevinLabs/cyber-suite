@@ -78,7 +78,7 @@ class Theme:
     # ---------------- 初始化 ----------------
     def setup(self, cfg):
         cv = self.cv
-        self.count = int(cfg.get("snow", 26) or 26)
+        self.count = int(cfg.get("snow", 18) or 18)
         self.wind = cfg.get("wind", 1)
         self.shake = 0.0
         self.boost = 0.0
@@ -112,7 +112,7 @@ class Theme:
         random.seed(11)
         self.stars = []
         tries = 0
-        while len(self.stars) < 18 and tries < 200:
+        while len(self.stars) < 9 and tries < 200:
             tries += 1
             x = random.uniform(5, 235)
             y = random.uniform(5, 50)
@@ -128,11 +128,11 @@ class Theme:
         self.rwin = (69, 136, 4, 2)
 
         # ---- 松树（线段表在 setup 展开，draw 只做高度剪切平移）----
+        # 简约版：只留两棵小树 + 一棵主树（index 1 固定给主树，星/灯 referencing 它）
         self.trees = [
-            self._mk_tree(18, 192, 78, 19, 3, 3, 0.0, 0),    # 左后（暗绿）
-            self._mk_tree(122, 189, 92, 23, 4, 5, 0.7, 1),   # 主树（亮绿，挂灯/球/星）
-            self._mk_tree(214, 188, 82, 19, 3, 3, 1.5, 1),   # 右后
-            self._mk_tree(232, 189, 56, 13, 3, 2, 2.3, 0),   # 右前小树
+            self._mk_tree(18, 192, 62, 15, 2, 2, 0.0, 0),    # 左小树（暗绿）
+            self._mk_tree(122, 189, 92, 23, 4, 3, 0.7, 1),   # 主树（亮绿，挂灯/球/星）
+            self._mk_tree(222, 188, 58, 14, 2, 2, 1.5, 0),   # 右小树
         ]
         # 主树树尖的星（10 个顶点相对偏移）
         self.star_off = []
@@ -197,16 +197,12 @@ class Theme:
         bg = Canvas(self.cv.w, self.cv.h)
         bg.clear(0)
         self._moon_static(bg)
-        self._mountains(bg)
         curve(bg, g_mid, self.c_snow_d, 10)
         curve(bg, lambda xx: g_mid(xx) + 1.3, self.c_ice_d, 24)
         self._house_static(bg)
         self._church_static(bg)
         for tr in self.trees:
             self._trunk(bg, tr)
-        self._fences(bg)
-        self._lamp(bg)
-        self._footprints(bg)
         self._foreground(bg)
         self.bg = bg.buf
 
@@ -321,20 +317,14 @@ class Theme:
                 bg.line(x, yy, x + ww, yy, self.c_win_dim)
         rcx, rcy, rr, _ = self.rwin
         fill_disc(bg, rcx, rcy, rr - 1, self.c_win_dim)
-        # 檐下挂一串小彩灯（中间下垂）
-        gpts = []
-        for i in range(13):
-            xx = 38 + i * 5
-            f = (xx - 69) / 31.0
-            yy = 155 + int((1.0 - f * f) * 6)
-            gpts.append((xx, yy))
+        # 檐下短彩灯（简约：只留中间一小段）
+        for i in range(7):
+            xx = 48 + i * 7
+            f = (xx - 69) / 21.0
+            yy = 155 + int((1.0 - f * f) * 4)
             bg.px(xx, yy + 1, self.c_ball[i % 3])
-        bg.line(38, 155, 69, 161, self.c_ice_d)
-        bg.line(69, 161, 100, 155, self.c_ice_d)
-        # 右窗下方的礼物盒
-        self._gift(bg, 81, 180, 8, 8, self.c_red, self.c_gold)
-        self._gift(bg, 90, 183, 7, 6, self.c_gold, self.c_red)
-        self._gift(bg, 76, 185, 5, 5, self.c_ice, self.c_red)
+        bg.line(48, 155, 69, 159, self.c_ice_d)
+        bg.line(69, 159, 90, 155, self.c_ice_d)
 
     def _gift(self, bg, x, y, w, h, c_box, c_rib):
         bg.line(x, y, x + w, y, c_box)
@@ -666,19 +656,7 @@ class Theme:
         # ---- 4. 松树（树冠随高度剪切摆动 + 灯串闪 + 树尖星）----
         self._draw_trees(cv)
 
-        # ---- 5. 路灯（灯罩 + 光晕，呼吸闪）----
-        f = 0.62 + 0.22 * s64(t * 0.09)
-        cv.circle(176, 173, 9, cv.tint(self.c_gold, 0.22 * f))
-        cv.circle(176, 173, 6, cv.tint(self.c_gold, 0.42 * f))
-        cv.line(170, 170, 182, 170, self.c_gold)
-        cv.line(168, 177, 184, 177, self.c_gold)
-        cv.line(170, 170, 168, 177, self.c_gold)
-        cv.line(182, 170, 184, 177, self.c_gold)
-        cv.line(171, 172, 181, 172, cv.tint(self.c_amber_hi, f))
-        cv.line(170, 175, 182, 175, cv.tint(self.c_amber_hi, f))
-        cv.glow(176, 173, cv.tint(self.c_amber_hi, f), cv.tint(self.c_gold, 0.4))
-
-        # ---- 6. 尾迹 ----
+        # ---- 5. 尾迹 ----
         for tr in self.trail:
             ty = tr[1]
             if ty >= GROUND - 3:
