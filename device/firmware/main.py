@@ -63,6 +63,25 @@ class Api:
         return self.params.get(key, default)
 
 
+def set_cur(bridge, tid):
+    """改当前主题 —— 走 bridge 的唯一入口 _set_cur。
+
+    必须走这里而不是直接赋 bridge.cur_theme：只有 _set_cur 会同时递增状态序号
+    seq，网页靠 seq 判定响应新鲜度（读请求抢在写请求前面到达时，旧 seq 会被
+    页面丢弃）。绕过去就会出现"界面和板子不同步"。
+    """
+    try:
+        bridge._set_cur(tid)
+        return
+    except Exception:
+        pass
+    try:
+        bridge.cur_theme = tid
+        bridge._tc_json = None
+    except Exception:
+        pass
+
+
 def merge_params(meta, saved):
     """主题 schema 给默认值，配置文件覆盖。主题永远拿到完整参数表。"""
     p = {}
@@ -304,7 +323,7 @@ def main():
     # 把主题目录和当前主题交给 bridge：管理端据此列出主题、按 actions 渲染按钮
     try:
         bridge.themes_root = root
-        bridge.cur_theme = tid
+        set_cur(bridge, tid)
     except Exception:
         pass
 
@@ -320,8 +339,7 @@ def main():
             if tid != DEFAULT_THEME and DEFAULT_THEME in ids:
                 tid = DEFAULT_THEME
                 try:
-                    bridge.cur_theme = tid
-                    bridge._tc_json = None
+                    set_cur(bridge, tid)
                 except Exception:
                     pass
                 try:
@@ -336,7 +354,7 @@ def main():
         tid = nxt
         cfg["theme"] = tid
         try:
-            bridge.cur_theme = tid
+            set_cur(bridge, tid)
         except Exception:
             pass
         CFG.save(force=True, now_ms=time.ticks_ms())

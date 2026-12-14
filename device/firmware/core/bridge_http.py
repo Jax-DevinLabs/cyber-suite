@@ -46,16 +46,27 @@ h1{font-size:19px;color:#5ecfeb;letter-spacing:2px;margin:6px 0 16px}
 <div id="msg"></div>
 <script>
 var st=document.getElementById('st'),msg=document.getElementById('msg');
-var all=[],cur='',want='',wantTs=0,lastKey='',ticks=0;
+var all=[],cur='',want='',wantTs=0,lastKey='',ticks=0,seenSeq=-1,bootId=-1;
 function upd(s){st.textContent='生物 '+s.count+'   珊瑚 '+s.coral+'   食物 '+s.food+'   信号 '+s.rssi+'dBm'}
 function flash(t){msg.textContent=t;setTimeout(function(){msg.textContent=''},900)}
 function refresh(){fetch('/api/state?_='+Date.now(),{cache:'no-store'}).then(function(r){return r.json()}).then(upd).catch(function(){})}
-function post(u){fetch(u,{method:'POST',cache:'no-store'}).then(function(r){return r.json()}).then(function(){refresh()}).catch(function(){})}
 function tap(el,u,tip){
   if(el._busy)return; el._busy=1;
   el.style.opacity='0.55';
   if(tip)flash(tip);
   fetch(u+'&_='+Date.now(),{method:'POST',cache:'no-store'}).then(function(r){return r.json()}).then(function(){refresh()}).catch(function(){}).then(function(){setTimeout(function(){el._busy=0;el.style.opacity='1'},140)})
+}
+// 状态序号判定：板子每次切主题 seq+1，页面只认"不小于已见"的那份。
+// 读请求就算抢在写请求前面到板子，带回的旧 seq 也会被这里丢掉 —— 竞态被消除，
+// 不再依赖两条连接的先后顺序。
+function adoptVer(d){
+  if(typeof d.boot=='number'){
+    if(d.boot!=bootId){ bootId=d.boot; seenSeq=-1; }   // 板子重启过，序号归零，页面跟着重置
+  }
+  var sq=(typeof d.seq=='number')?d.seq:-1;
+  if(sq>=0&&sq<seenSeq) return false;                  // 过期响应：整份丢弃
+  if(sq>=0) seenSeq=sq;
+  return true;
 }
 function renderActs(){
   var t=null;
@@ -79,14 +90,11 @@ function applyUI(){
 }
 function loadThemes(){
   fetch('/api/themes?_='+Date.now(),{cache:'no-store'}).then(function(r){return r.json()}).then(function(d){
+    if(!adoptVer(d)) return;             // 比已见状态旧 → 丢掉，不覆盖界面
     all=d.themes||[];
-    // 关键：刚点的主题（want）在板子切好之前，界面必须保持 want，不能弹回去。
-    // 原来这里是 cur=d.cur 无条件覆盖；而 GET /api/themes 可能比 POST /api/theme
-    // 先到板子 → 拿到旧 cur → 高亮和操作区永远停在旧主题上（重载页面才恢复）。
-    // 这就是"切到 A 但界面还是 B 的操作页"的真正原因。
     if(want){
-      if(d.cur==want || (Date.now()-wantTs)>5000){ want=''; cur=d.cur; }
-      else { cur=want; }
+      if(d.cur==want||(Date.now()-wantTs)>5000){ want=''; cur=d.cur; }
+      else { cur=want; }                 // 板子还没切完，界面保持刚点的主题
     } else {
       cur=d.cur||'';
     }
@@ -97,16 +105,20 @@ function loadThemes(){
 function setTheme(id){
   if(id==cur)return;
   want=id; wantTs=Date.now(); cur=id;
-  applyUI();          // all 里本来就有每个主题的 actions → 点完立刻就是该主题的操作界面，不等网络
+  applyUI();          // all 里本来就有每个主题的 actions → 点完立刻就是该主题的操作界面
   flash('切换到 '+id+'…');
-  post('/api/theme?id='+id);
+  // 写请求的响应直接带回 cur+seq：用它定稿，不再补发 GET /api/themes
+  fetch('/api/theme?id='+id,{method:'POST',cache:'no-store'}).then(function(r){return r.json()}).then(function(d){
+    if(!d||!d.cur||!adoptVer(d)) return;
+    if(d.cur==id){ want=''; cur=id; applyUI(); }
+  }).catch(function(){});
 }
 loadThemes();
 (function loop(){
   if(!document.hidden){
     refresh();
     ticks++;
-    if(ticks%2==0) loadThemes();   // 每 1.8s 和板子对一次账，切错了也能自愈
+    if(ticks%2==0) loadThemes();   // 每 1.8s 对一次账，切错了也能自愈
   }
   setTimeout(loop,900)
 })()
@@ -148,6 +160,15 @@ class HttpBridge(Bridge):
         self.rssi = 0
         self._last_srv = -1000
         self._pend = []            # 还没收全请求的连接 [(socket, 截止ms, 已收字节)]
+        # 状态版本号：每次主题变化 +1。页面只接受"序号不小于已见"的响应，
+        # 读请求就算抢在写请求前面到达，它带回的旧序号也会被页面丢掉，
+        # 竞态从"靠时序运气"变成"可判定"。boot 用于板子重启后序号归零时重置页面。
+        self.seq = 0
+        try:
+            import random
+            self.boot = random.getrandbits(30)
+        except Exception:
+            self.boot = 12345
         self.stat_fn = None        # 主题 state 回调（main 注入）
         wc = (cfg or {}).get("wifi") or {}
         ssid = wc.get("ssid", "")
@@ -211,6 +232,26 @@ class HttpBridge(Bridge):
 
     def connected(self):
         return self.sock is not None
+
+    def _set_cur(self, tid):
+        """改当前主题（唯一入口）。变了才 +1 序号并让主题列表缓存失效。
+
+        main.py 切完主题也要走这里，否则页面看到的 seq 和 cur 会不同步。
+        """
+        if not tid:
+            return
+        if tid != getattr(self, "cur_theme", ""):
+            self.cur_theme = tid
+            self.seq = getattr(self, "seq", 0) + 1
+            self._tc_json = None
+        else:
+            self.cur_theme = tid
+
+    def _ver(self):
+        """版本片段，拼进所有和"主题状态"有关的响应"""
+        return '"cur":"%s","seq":%d,"boot":%d' % (
+            getattr(self, "cur_theme", ""), getattr(self, "seq", 0),
+            getattr(self, "boot", 0))
 
     def loop(self, now_ms):
         # 监听 socket 掉了就重建：原来只在 __init__ 里建一次，
@@ -301,13 +342,14 @@ class HttpBridge(Bridge):
                     if "id=" in path:
                         tid = path.split("id=", 1)[1].split("&")[0]
                     if tid:
-                        self._tc_json = None      # 切主题后主题列表缓存失效
-                        # 关键：cur_theme 必须立刻更新。原来只等主循环加载完才更新，
-                        # 网页 POST 后马上 loadThemes() 拿到旧 cur → 高亮跳回原主题
-                        # （老板反馈"切到万圣节过一会自己变回默认控制页"）
-                        self.cur_theme = tid
+                        # 唯一入口：改 cur + 递增 seq（页面用它判定响应新鲜度）
+                        self._set_cur(tid)
                         self.push({"t": "theme", "id": tid})
-                    body = OK_JSON + b'{"ok":1}'
+                        # 写请求的响应直接把权威状态带回去：页面用这一个响应定稿，
+                        # 不用再补发 GET /api/themes —— 那条"读"才是竞态来源。
+                        body = OK_JSON + ('{"ok":1,%s}' % self._ver()).encode()
+                    else:
+                        body = OK_JSON + b'{"ok":1}'
                 elif path.startswith("/api/cmd"):
                     cmd = {"t": ""}
                     if "?" in path:
@@ -359,7 +401,8 @@ class HttpBridge(Bridge):
         """
         cur = getattr(self, "cur_theme", "")
         cache = getattr(self, "_tc_json", None)
-        if cache is not None and cache[0] == cur:
+        key = (cur, getattr(self, "seq", 0), getattr(self, "boot", 0))
+        if cache is not None and cache[0] == key:
             return STAT_JSON + cache[1]
         root = getattr(self, "themes_root", None)
         items = []
@@ -389,9 +432,9 @@ class HttpBridge(Bridge):
                            (a["label"], a["url"], a["style"]))
             parts.append('{"id":"%s","name":"%s","actions":[%s]}' %
                          (it["id"], it["name"], ",".join(as_)))
-        js = '{"cur":"%s","themes":[%s]}' % (cur, ",".join(parts))
+        js = '{%s,"themes":[%s]}' % (self._ver(), ",".join(parts))
         enc = js.encode()
-        self._tc_json = (cur, enc)
+        self._tc_json = (key, enc)
         return STAT_JSON + enc
 
     def _state_json(self):
