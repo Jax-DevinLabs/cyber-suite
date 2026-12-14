@@ -391,11 +391,13 @@ class Theme:
             except Exception:
                 pass
         random.seed(42)
+        # 评审：原 6 株等间距像"栅栏"→ 改 4 丛、固定错落位置、高低差拉开
         self.plants = []
-        for i in range(6):
+        plant_spots = ((28, 66), (84, 40), (156, 78), (214, 52))
+        for i, (px, ph) in enumerate(plant_spots):
             self.plants.append({
-                "x": 15 + (i * 38 + random.randint(0, 14)) % (W - 30),
-                "h": 30 + random.randint(0, 42),
+                "x": px,
+                "h": ph,
                 "seed": random.uniform(0, 6),
                 "c": PLANT_COLORS[i % 3],
             })

@@ -176,10 +176,18 @@ class Theme:
         cv.line(cx - 6, base_y + 7, cx - 9, base_y + 5, self.c_wood)
         cv.line(cx + 6, base_y + 7, cx + 9, base_y + 5, self.c_wood)
 
-        # 彩球（空心圆，分布在层间）
-        spots = ((-20, 34), (16, 34), (-30, 60), (26, 60), (-12, 84), (14, 84), (0, 106))
+        # 彩球：左右对称挂满（评审要求"树填满挂饰+对称"）
+        spots = ((-20, 30), (20, 30), (-30, 52), (30, 52),
+                 (-40, 74), (40, 74), (-15, 76), (15, 76),
+                 (-26, 96), (26, 96), (0, 108))
         for i, (dx, dy) in enumerate(spots):
-            cv.circle(cx + dx, base_y - dy, 3, self.c_ball[i % 3])
+            cv.circle(cx + dx, base_y - dy, 2, self.c_ball[i % 3])
+        # 层间小灯串（细碎亮点，让树不空）
+        for dy, half in ((42, 26), (64, 36), (86, 44)):
+            for dx in range(-half, half + 1, 8):
+                if dx == 0:
+                    continue
+                cv.px(cx + dx, base_y - dy, self.c_ball[(dx // 8) % 3])
 
         # 顶部五角星
         sy = base_y - h - 7
@@ -200,9 +208,12 @@ class Theme:
         # 身体：下大上小（空心圆）
         cv.circle(cx, cy + 15, 12, w)
         cv.circle(cx, cy - 2, 8, w)
-        # 眼睛（煤块）
-        cv.px(cx - 3, cy - 4, self.c_coal)
-        cv.px(cx + 3, cy - 4, self.c_coal)
+        # 眼睛（煤块，2x2 让缩略图可见）
+        for ex in (cx - 3, cx + 2):
+            cv.px(ex, cy - 5, self.c_coal)
+            cv.px(ex + 1, cy - 5, self.c_coal)
+            cv.px(ex, cy - 4, self.c_coal)
+            cv.px(ex + 1, cy - 4, self.c_coal)
         # 胡萝卜鼻（向右伸）
         cv.line(cx + 1, cy - 1, cx + 9, cy - 2, self.c_nose)
         cv.line(cx + 1, cy, cx + 9, cy - 1, self.c_nose)

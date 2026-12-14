@@ -104,9 +104,9 @@ def main():
                  out_dir=OUT, key_prefix="pkn", w=52, h=44, preview=True)
     build_sprite(draw_ghost, rgb(200, 230, 255), phases=6, mirrors=(1, -1),
                  out_dir=OUT, key_prefix="gho", w=52, h=44, preview=True)
-    build_sprite(draw_bat, rgb(190, 120, 255), phases=6, mirrors=(1, -1),
+    build_sprite(draw_bat, rgb(120, 230, 200), phases=6, mirrors=(1, -1),
                  out_dir=OUT, key_prefix="bat", w=52, h=44, preview=True)
-    build_sprite(draw_grave, rgb(140, 150, 170), phases=1, mirrors=(1,),
+    build_sprite(draw_grave, rgb(178, 132, 255), phases=1, mirrors=(1,),
                  out_dir=OUT, key_prefix="grv", w=52, h=44, preview=True)
 
     # 合并成一个 hw.bin（板子只 readinto 一次）

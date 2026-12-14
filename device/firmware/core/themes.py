@@ -53,7 +53,8 @@ def list_all(root):
         return out
     for n in names:
         m = read_meta(root, n)
-        if m and m.get("id"):
+        # hidden 主题保留在固件（素材来源/开发中），但不出现在管理端切换列表
+        if m and m.get("id") and not m.get("hidden"):
             out.append(m)
     out.sort(key=lambda x: x["id"])
     return out

@@ -41,7 +41,7 @@ class Theme:
         cv = self.cv
         self.c_moon = cv.rgb(255, 246, 205)
         self.c_ground = cv.rgb(96, 84, 112)
-        self.c_grave = cv.rgb(140, 150, 170)
+        self.c_grave = cv.rgb(178, 132, 255)   # 墓碑改紫霓虹（评审：灰实线在霓虹风里发脏）
         self.c_owl = cv.rgb(255, 176, 60)
         self.c_dry = cv.rgb(120, 96, 78)      # 枯树（灰褐）
         self.c_dirt = cv.rgb(74, 62, 52)      # 土堆
@@ -132,13 +132,27 @@ class Theme:
     # ---------------- 绘制 ----------------
     def draw(self, cv):
         w = cv.w
-        # 月亮（右上，圆 + 光晕）
-        cv.glow(self.moon_x, self.moon_y, self.c_moon, cv.tint(self.c_moon, 0.35))
-        cv.circle(self.moon_x, self.moon_y, 17, self.c_moon)
-        cv.circle(self.moon_x, self.moon_y, 16, self.c_moon)
-        # 月面环形山（小圆）
-        cv.circle(self.moon_x - 5, self.moon_y - 4, 3, cv.tint(self.c_moon, 0.55))
-        cv.circle(self.moon_x + 6, self.moon_y + 5, 2, cv.tint(self.c_moon, 0.55))
+        # 弯月（右上，C 形月牙 + 光晕）——圆月加环形山会被看成"脸"，改纯弯月
+        mx0, my0 = self.moon_x, self.moon_y
+        cv.glow(mx0 + 4, my0, self.c_moon, cv.tint(self.c_moon, 0.35))
+        # 外弧：右半圆（从 -70° 到 +70°）
+        prev = None
+        for deg in range(-75, 76, 6):
+            a = math.radians(deg)
+            px = mx0 + int(math.cos(a) * 14)
+            py = my0 + int(math.sin(a) * 14)
+            if prev:
+                cv.line(prev[0], prev[1], px, py, self.c_moon)
+            prev = (px, py)
+        # 内弧：小圆偏移，形成月牙缺口（左凸）
+        prev = None
+        for deg in range(-70, 71, 6):
+            a = math.radians(deg)
+            px = mx0 + 7 + int(math.cos(a) * 12)
+            py = my0 + int(math.sin(a) * 12)
+            if prev:
+                cv.line(prev[0], prev[1], px, py, cv.tint(self.c_moon, 0.55))
+            prev = (px, py)
 
         # 地面线
         for x in range(0, w, 4):

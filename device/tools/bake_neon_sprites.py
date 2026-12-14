@@ -113,9 +113,8 @@ SEAHORSE_MAIN = (
     quad((1, 9), (0, 12), (-3.5, 12), 4) +        # 尾根 → 尾底（左下）
     quad((-3.5, 12), (-6.5, 10), (-6.5, 7), 3) +  # 尾左下 → 尾左
     quad((-6.5, 7), (-5, 4.5), (-2.5, 5), 3) +    # 尾左 → 尾内上
-    quad((-2.5, 5), (-1, 6.5), (-2, 8), 3) +      # 内卷（第一圈）
-    quad((-2, 8), (-3.8, 8.6), (-4.6, 7.4), 3) +  # 第二小圈
-    quad((-4.6, 7.4), (-4.2, 6), (-2.6, 6.2), 2) + # 卷心
+    quad((-2.5, 5), (-1, 6.8), (-2.8, 7.6), 3) +  # 内卷（一圈半，简化掉第二小圈）
+    quad((-2.8, 7.6), (-4.2, 7.2), (-3.8, 5.8), 2) + # 卷心
     quad((-2.6, 6.2), (-2, 4), (-2, 2), 2) +      # 卷心 → 腹部下方
     quad((-2, 2), (-3, -2), (-1, -6), 3) +        # 鼓腹（左膨）
     quad((-1, -6), (2, -8.5), (5, -12), 2)        # 腹 → 颌下 → 吻根
@@ -205,7 +204,13 @@ def lines_for(kind, phase):
         tail = []
         for i, (x, y) in enumerate(RAY_TAIL):
             tail.append((x, y + math.sin(ph + 1.0 + i * 0.5) * (1.0 + i * 0.7)))
-        return [(body, 1), (tail, 0)]
+        # 头鳍（蝠鲼标志：嘴前两个前突的"耳朵"）——让缩略图一眼认出是鳐鱼
+        fin_top = [(11, -4), (14, -7), (17, -6), (15, -3)]
+        fin_bot = [(11, 4), (14, 7), (17, 6), (15, 3)]
+        fw = math.sin(ph) * 0.8
+        fin_top = [(x, y + fw) for x, y in fin_top]
+        fin_bot = [(x, y - fw) for x, y in fin_bot]
+        return [(body, 1), (tail, 0), (fin_top, 1), (fin_bot, 1)]
     if kind == "seahorse":
         # 相位动作：身体起伏 + 卷尾摆动 + 背鳍波动（6 相位各有明显不同姿态）
         bob = math.sin(phase * math.pi / 2) * 2.2         # 身体上下起伏
@@ -303,7 +308,7 @@ def render_sprite(name, phase, mirror, color, mouth=False, tilt=0.0):
         if kind == "ray":
             for ex, ey in RAY_EYES:
                 x = CX + ex * mirror
-                d.ellipse([x - 1.1, CY + ey - 1.1, x + 1.1, CY + ey + 1.1], fill=(255, 255, 255, 255))
+                d.ellipse([x - 1.6, CY + ey - 1.6, x + 1.6, CY + ey + 1.6], fill=(255, 255, 255, 255))
         eye_pos = {"seahorse": (2, -13), "star": (1, -1)}
         if kind in eye_pos:
             ex, ey = eye_pos[kind]
