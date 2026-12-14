@@ -44,7 +44,8 @@ class Theme:
                                 random.choice((1, 1, 2))])
         self.sled_x = cv.w + 40.0
         self.sled_y = 120.0
-        self.sled_ang = 1.9        # 从下方偏左起，逆时针绕屏（下→右→上→左）
+        self.sled_ang = 0.0
+        self.rise = 0.0            # 螺旋上升进度 0(底)→1(顶)
         self.sled_spd = 0.030
         self.sled_dir = 1
         self.trail = []           # 飞行尾迹 [x, y, life]
@@ -78,21 +79,33 @@ class Theme:
         if n > 120:
             del self.flakes[:n - 120]
 
-        # 圣诞老人：沿椭圆围着屏幕绕圈（下→右→上→左 穿梭）
+        # 圣诞老人：斜着盘旋上升（螺旋轨迹）
+        #   小鹿在前主导 → 雪橇跟在后面；x 绕中心左右摆，y 持续向上（屏幕 y 减小）
+        #   到顶后从底部重新升起，循环往复
         if self.santa_on:
             sp = self.sled_spd * (1.0 + self.wind * 0.08)
-            a0 = self.sled_ang
-            self.sled_ang += sp * k
+            prev_x = self.sled_x
+            self.sled_ang += sp * 2.2 * k          # 绕圈相位（加快，螺旋感明显）
             if self.sled_ang > 6.2832:
                 self.sled_ang -= 6.2832
             a = self.sled_ang
             cv_w, cv_h = cv.w, cv.h
-            # 半径收进屏幕内（原来 0.62w 有 1/3 时间在屏外）
-            self.sled_x = cv_w * 0.5 + math.cos(a) * (cv_w * 0.41)
-            self.sled_y = cv_h * 0.45 + math.sin(a) * (cv_h * 0.34)
-            # 朝向：x 轴向速度 < 0 向左飞（镜像 -1）
-            self.sled_dir = -1 if math.sin(a) > 0.05 else (1 if math.sin(a) < -0.05 else self.sled_dir)
-            # 尾迹（每帧 1 个，寿命 16）
+            # x：绕中心左右摆（幅度随上升略收，像漏斗螺旋）
+            self.rise = getattr(self, "rise", 0.0) + 0.85 * k   # 上升进度 0→1
+            if self.rise >= 1.0:
+                self.rise -= 1.0
+                self.trail = []                     # 新一趟清尾迹，避免横穿全屏的长线
+            amp = cv_w * 0.38                       # 全宽摆动，不和树/雪人挤在中间
+            self.sled_x = cv_w * 0.5 + math.cos(a) * amp
+            # y：从底部升到顶部（y 从 h-10 → 34）
+            self.sled_y = (cv_h * 0.62) - self.rise * (cv_h * 0.62 - 34)   # 149→34，避开树根/雪人
+            # 朝向：x 轴向速度 < 0 向左飞（镜像 -1），小鹿始终在行进方向前
+            dx = self.sled_x - prev_x
+            if dx > 0.15:
+                self.sled_dir = 1
+            elif dx < -0.15:
+                self.sled_dir = -1
+            # 尾迹（小鹿前方为尾，跟在雪橇后）
             self.trail.append([self.sled_x - 26 * self.sled_dir, self.sled_y + 2, 14])
             if len(self.trail) > 36:
                 del self.trail[:len(self.trail) - 36]

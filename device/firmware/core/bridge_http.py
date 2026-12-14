@@ -221,6 +221,10 @@ class HttpBridge(Bridge):
                         tid = path.split("id=", 1)[1].split("&")[0]
                     if tid:
                         self._tc_json = None      # 切主题后主题列表缓存失效
+                        # 关键：cur_theme 必须立刻更新。原来只等主循环加载完才更新，
+                        # 网页 POST 后马上 loadThemes() 拿到旧 cur → 高亮跳回原主题
+                        # （老板反馈"切到万圣节过一会自己变回默认控制页"）
+                        self.cur_theme = tid
                         self.push({"t": "theme", "id": tid})
                     body = OK_JSON + b'{"ok":1}'
                 elif path.startswith("/api/cmd"):

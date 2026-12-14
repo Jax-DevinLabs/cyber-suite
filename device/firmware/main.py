@@ -114,6 +114,15 @@ def run_theme(cv, disp, bridge, root, tid, saved, fps=FPS):
                         pass
                     del theme
                     gc.collect()
+                    # 切换瞬间先推一帧全黑：旧主题（尤其 custom_show 的 neon）的
+                    # 画面/窗口状态残留在屏上，新主题 setup 慢时会看到半旧半新=花屏。
+                    # show() 会重设全屏窗口，顺手把 show_fast 的窗口状态也复位。
+                    try:
+                        cv.clear(0)
+                        disp.show(cv.buf)          # show() 重设全屏窗口
+                        disp._win_ready = False    # 让 show_fast 下次也重设窗口
+                    except Exception:
+                        pass
                     return nid
             elif t == "cfg":
                 changes = cmd.get("p") or {}
