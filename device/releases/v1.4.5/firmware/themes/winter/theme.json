@@ -1,0 +1,20 @@
+{
+  "id": "winter",
+  "name": "冬季圣诞",
+  "name_en": "Winter Christmas",
+  "ver": "1.0.0",
+  "author": "cyber-suite",
+  "desc": "黑底飘雪，霓虹圣诞树亮起彩球，圣诞老人驾雪橇不时掠过天空。",
+  "tags": ["节日", "圣诞", "冬季"],
+  "params": [
+    {"k": "snow", "label": "雪花数量", "type": "int", "min": 20, "max": 90, "def": 55},
+    {"k": "wind", "label": "风力", "type": "int", "min": 0, "max": 3, "def": 1},
+    {"k": "santa", "label": "圣诞老人", "type": "bool", "def": 1}
+  ],
+  "actions": [
+    {"k": "shake", "label": "摇一摇（暴雪）", "icon": "snow"},
+    {"k": "santa", "label": "召唤圣诞老人", "icon": "santa"}
+  ],
+  "events": [],
+  "preview": {"accent": "#7cd6ff", "bg": "#000000"}
+}
