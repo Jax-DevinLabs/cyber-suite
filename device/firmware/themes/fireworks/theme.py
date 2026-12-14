@@ -53,6 +53,48 @@ def fill_ellipse(cv, cx, cy, rx, ry, c):
         cv.hline(cx - half, cy + dy, half * 2 + 1, c)
 
 
+def _mk_ell_rows(rx, ry):
+    rows = []
+    for dy in range(-ry, ry + 1):
+        q = ry * ry - dy * dy
+        if q <= 0:
+            dx = 0
+        else:
+            dx = int(rx * (q ** 0.5) / ry)
+        rows.append((dy, dx))
+    return tuple(rows)
+
+
+# 预展开椭圆扫描行：每行一条 viper cv.line（比 Python 循环的 hline 快一个量级）
+ELL = {}
+for _rx, _ry in ((16, 15), (14, 13), (12, 10), (10, 9), (7, 3), (7, 4), (7, 5),
+                 (4, 2), (7, 7), (6, 6), (8, 5), (4, 5), (6, 7), (5, 6)):
+    ELL[_rx * 32 + _ry] = _mk_ell_rows(_rx, _ry)
+
+SPANS = []
+for _r in range(0, 8):
+    _rows = []
+    for _dy in range(-_r, _r + 1):
+        _q = _r * _r - _dy * _dy
+        _dx = 0 if _q <= 0 else int(_q ** 0.5)
+        _rows.append((_dy, _dx))
+    SPANS.append(tuple(_rows))
+
+
+def fell(cv, cx, cy, rx, ry, c):
+    rows = ELL[rx * 32 + ry]
+    for i in range(len(rows)):
+        r = rows[i]
+        cv.line(cx - r[1], cy + r[0], cx + r[1], cy + r[0], c)
+
+
+def fdisc(cv, cx, cy, r, c):
+    rows = SPANS[r]
+    for i in range(len(rows)):
+        rw = rows[i]
+        cv.line(cx - rw[1], cy + rw[0], cx + rw[1], cy + rw[0], c)
+
+
 def poly_l(cv, ox, oy, m, pts, c, closed=False):
     """浮点镜像折线（只在舞狮原地转身的十几帧里用）"""
     p0 = pts[0]
@@ -103,73 +145,75 @@ def _mir(pts):
     return tuple(out)
 
 
-# ---- 舞狮布身骨架（面朝 +x，相对脚底基线；下标 0 是脖颈，4 是狮尾）----
-L_TX = (8.0, 0.0, -7.0, -14.0, -21.0)
-L_TY = (-32.0, -35.0, -34.0, -35.0, -39.0)
-L_BY = (-12.0, -11.0, -12.0, -16.0, -22.0)
-L_TXP = _ipts(tuple((v, 0) for v in L_TX))
-L_TXN = _mir(L_TXP)
-# 狮身四条腿：(x, 相位, 髋部 y)
-L_LEGS = ((12, 0.0, -12), (6, 3.14159, -12),
-          (-6, 0.15, -14), (-12, 3.29159, -16))
-# 狮头上颚轮廓（相对狮头中心，面朝 +x）
-L_HEAD = ((-1.0, -11.0), (7.0, -11.0), (14.0, -7.0), (18.0, -3.0),
-          (19.0, 0.0), (13.0, 2.0), (3.0, 1.0), (-4.0, 3.0),
-          (-9.0, 1.0), (-10.0, -5.0), (-7.0, -9.0))
-L_HORN = ((-1.0, -11.0), (-3.0, -16.0), (0.0, -20.0))
-L_EAR = ((-6.0, -9.0), (-11.0, -13.0), (-12.0, -8.0))
-L_HEAD_P = _ipts(L_HEAD)
-L_HEAD_N = _mir(L_HEAD_P)
-L_HORN_P = _ipts(L_HORN)
-L_HORN_N = _mir(L_HORN_P)
-L_EAR_P = _ipts(L_EAR)
-L_EAR_N = _mir(L_EAR_P)
+# ---- 舞狮（醒狮）造型：面朝 +x，原点 (ox,oy) 在两排腿中间的地面 ----
+# 布身 5 个节点（脖颈 → 狮尾）：x / 上沿 y / 下沿 y（相对原点）
+L_NX = (9, 0, -9, -17, -25)
+L_NT = (-36, -40, -39, -36, -33)
+L_NB = (-12, -11, -12, -15, -19)
+# 四条腿：(x, 步态相位, 髋部 y, 膝弯方向 +1 前 / -1 后, 近侧 1 / 远侧 0)
+L_LEGS = ((9, 0.0, -13, 1, 1), (4, 3.14159, -12, 1, 0),
+          (-13, 0.15, -15, -1, 1), (-19, 3.29159, -17, -1, 0))
+# 狮头鬃毛绒球（相对头心 dx, dy, r）
+L_MANE = ((-17, -8, 6), (-19, 1, 6), (-17, 10, 5), (-12, 15, 4),
+          (-6, -15, 5), (-13, -16, 5))
+# 脖圈白毛绒球（相对原点 dx, dy, r）
+L_RUFF = ((8, -36, 5), (5, -30, 5), (6, -24, 5), (9, -18, 4))
+
+# ---- 小朋友：面朝 +x，原点 (ox,oy) 在脚底；两条腿 x/相位 ----
+C_LEG_X = (-3, 3)
+C_LEG_PH = (3.14159, 0.0)
+
+# ---- 造型精灵（setup 预渲染，逐帧透明贴图）：尺寸与锚点 ----
+L_SPR_W = 54
+L_SPR_H = 56
+L_SPR_AX = 28
+L_SPR_AY = 35
+C_BODY_W = 18
+C_BODY_H = 22
+C_BODY_AX = 9
+C_BODY_AY = 29
+C_HEAD_W = 22
+C_HEAD_H = 25
+C_HEAD_AX = 11
+C_HEAD_AY = 15
 
 
-def _scan_rows(pts, ys):
-    """多边形水平扫描线（给狮头画暗红底用）"""
-    rows = []
-    n = len(pts)
-    for y in ys:
-        xs = []
-        for i in range(n):
-            x0, y0 = pts[i]
-            x1, y1 = pts[(i + 1) % n]
-            if (y0 <= y < y1) or (y1 <= y < y0):
-                xs.append(x0 + (x1 - x0) * (y - y0) / (y1 - y0))
-        if len(xs) >= 2:
-            xs.sort()
-            rows.append((y, int(xs[0]), int(xs[-1])))
-    return tuple(rows)
+def _flip_buf(buf, w, h):
+    """水平翻转一张 RGB565 小图（朝左用的镜像精灵在 setup 里一次生成）"""
+    out = bytearray(len(buf))
+    rowb = w * 2
+    for y in range(h):
+        ro = y * rowb
+        for x in range(w):
+            i = ro + x * 2
+            j = ro + (w - 1 - x) * 2
+            out[j] = buf[i]
+            out[j + 1] = buf[i + 1]
+    return out
 
 
-L_FILL = _scan_rows(L_HEAD, (-10, -9, -8, -7, -6, -5, -4, -3, -2, -1, 0, 1))
-
-# ---- 小朋友部件（面朝 +x，相对脚底基线；y 向下为正）----
-C_BODY = ((-5, -24), (5, -24), (6, -11), (-6, -11))
-C_HAT = ((-6, -31), (-5, -35), (0, -38), (5, -35), (6, -31))
-C_EAR1 = ((-5, -35), (-8, -38), (-4, -37))
-C_EAR2 = ((5, -35), (8, -38), (4, -37))
-C_BODY_P = _ipts(C_BODY)
-C_BODY_N = _mir(C_BODY_P)
-C_HAT_P = _ipts(C_HAT)
-C_HAT_N = _mir(C_HAT_P)
-C_EAR1_P = _ipts(C_EAR1)
-C_EAR1_N = _mir(C_EAR1_P)
-C_EAR2_P = _ipts(C_EAR2)
-C_EAR2_N = _mir(C_EAR2_P)
-
-
-def _face_pts():
-    out = []
-    for i in range(8):
-        a = (i * 45 + 22.5) * 0.0174533
-        out.append((5.6 * math.cos(a), -29.0 + 5.6 * math.sin(a)))
-    return _ipts(tuple(out))
+def _squish_buf(buf, w, h, ax, w2):
+    """把 w 宽精灵以 ax 为锚水平压到 w2 宽（最近邻），返回 (buf, 锚点)"""
+    out = bytearray(w2 * h * 2)
+    ax2 = (ax * w2 + (w >> 1)) // w
+    for y in range(h):
+        ro = y * w * 2
+        do = y * w2 * 2
+        for dx in range(w2):
+            sx = ax + ((dx - ax2) * w) // w2
+            if sx < 0:
+                sx = 0
+            elif sx >= w:
+                sx = w - 1
+            out[do + dx * 2] = buf[ro + sx * 2]
+            out[do + dx * 2 + 1] = buf[ro + sx * 2 + 1]
+    return out, ax2
 
 
-C_FACE_P = _face_pts()
-C_FACE_N = _mir(C_FACE_P)
+def blit_c(cv, cx, cy, spr, size):
+    """把 size×size 的小精灵以 (cx,cy) 为中心透明贴上"""
+    h = size >> 1
+    cv.blit_key(cx - h, cy - h, spr, size, size)
 
 
 class Theme:
@@ -240,11 +284,16 @@ class Theme:
 
         # ---- 窗（动态烛火点在窗格里闪）----
         self.wins = [(177, 166, 14, 14), (215, 166, 15, 14)]
-        # 灯笼流苏挂点 (x, y)
-        self.tassels = [(34, 177), (52, 177), (166, 168), (235, 168)]
-        self.tassel_t = 0.0
+        # 场景灯笼（动态画：挂绳支点 px,py → 灯心 cx,cy，半径 rx,ry，相位, 摆幅）
+        self.lanterns = [
+            (34, 152, 34, 169, 6, 7, 0.0, 3.0),
+            (52, 152, 52, 169, 6, 7, 0.9, 3.0),
+            (166, 150, 166, 161, 5, 6, 0.4, 2.0),
+            (235, 150, 235, 161, 5, 6, 1.3, 2.0),
+        ]
 
-        # ---- 预渲染静态景 ----
+        # ---- 预渲染造型精灵 + 静态景 ----
+        self._build_sprites()
         self._build_bg()
 
         # ---- 烟花状态 ----
@@ -275,7 +324,7 @@ class Theme:
         self._ym = [0, 0, 0, 0, 0]
 
         # ---- 小朋友状态 ----
-        self.child_x = 162.0
+        self.child_x = 198.0
         self.child_dir = 1
         self.child_ph = 0.0
         self.child_hop = 0.0
@@ -299,25 +348,7 @@ class Theme:
             bg.px(x, y, self.c_star_d2 if (i & 3) == 0 else self.c_star_d)
         self._gate(bg)
         self._house(bg)
-        self._ground(bg)
         self.bg = bg.buf
-
-    def _lantern(self, bg, cx, cy, rx, ry):
-        c_red = self.c_red
-        c_red_m = self.c_red_m
-        c_red_d = self.c_red_d
-        c_gold = self.c_gold
-        c_gold_d = self.c_gold_d
-        # 挂绳 + 顶盖
-        bg.vline(cx, cy - ry - 10, 9, c_gold_d)
-        bg.hline(cx - rx // 2 - 1, cy - ry - 1, rx + 2, c_gold)
-        # 灯身
-        fill_ellipse(bg, cx, cy, rx, ry, c_red)
-        bg.vline(cx - rx // 2, cy - ry + 2, ry * 2 - 3, c_red_d)
-        bg.vline(cx + rx // 2, cy - ry + 2, ry * 2 - 3, c_red_d)
-        bg.vline(cx - rx + 2, cy - 2, 5, c_red_m)
-        # 底盖
-        bg.hline(cx - rx // 2 - 1, cy + ry, rx + 2, c_gold)
 
     def _gate(self, bg):
         c_red = self.c_red
@@ -325,19 +356,15 @@ class Theme:
         c_red_d = self.c_red_d
         c_gold = self.c_gold
         c_gold_d = self.c_gold_d
-        # ---- 柱基 ----
-        for px_ in (15, 57):
-            fill_rect(bg, px_, 200, 15, 8, self.c_ground_d)
-            bg.hline(px_, 200, 15, self.c_ground)
-        # ---- 红柱 + 铜箍 + 春联金字 ----
+        # ---- 红柱 + 铜箍 + 春联金字（直通画面底边）----
         for px_ in (19, 61):
-            fill_rect(bg, px_, 128, 7, 72, c_red_d)
-            bg.vline(px_, 129, 71, c_red)
-            bg.vline(px_ + 1, 129, 71, c_red_m)
-            bg.vline(px_ + 6, 129, 71, c_red)
-            for yy in (147, 189):
+            fill_rect(bg, px_, 128, 7, 112, c_red_d)
+            bg.vline(px_, 129, 111, c_red)
+            bg.vline(px_ + 1, 129, 111, c_red_m)
+            bg.vline(px_ + 6, 129, 111, c_red)
+            for yy in (147, 189, 228):
                 bg.hline(px_, yy, 7, c_gold_d)
-            for yy in (154, 162, 170, 178, 185):
+            for yy in (154, 162, 170, 178, 185, 203, 211, 219):
                 bg.hline(px_ + 2, yy, 3, c_gold)
         # ---- 下横梁 ----
         fill_rect(bg, 12, 146, 64, 6, c_red_d)
@@ -399,22 +426,18 @@ class Theme:
             fill_rect(bg, xx, yy, 4, 4, c_red)
             bg.hline(xx, yy + 1, 4, c_gold)
             bg.px(xx + 1, yy + 3, c_red_d)
-        # ---- 两盏红灯笼 ----
-        self._lantern(bg, 34, 169, 6, 7)
-        self._lantern(bg, 52, 169, 6, 7)
-
     def _house(self, bg):
         c_red = self.c_red
         c_red_m = self.c_red_m
         c_red_d = self.c_red_d
         c_gold = self.c_gold
         c_gold_d = self.c_gold_d
-        # ---- 屋身 ----
-        fill_rect(bg, 172, 158, 67, 49, self.c_wall)
-        for yy in (176, 188, 198):
+        # ---- 屋身（直通画面底边，不留地面）----
+        fill_rect(bg, 172, 158, 67, 82, self.c_wall)
+        for yy in (176, 188, 198, 214, 228):
             bg.hline(173, yy, 65, self.c_wall_d)
-        bg.vline(172, 158, 48, self.c_wood)
-        bg.vline(238, 158, 48, self.c_wood)
+        bg.vline(172, 158, 81, self.c_wood)
+        bg.vline(238, 158, 81, self.c_wood)
         bg.hline(172, 157, 67, c_gold_d)
         # 檐下阴影带
         fill_rect(bg, 176, 151, 62, 6, self.c_wall_d)
@@ -465,7 +488,7 @@ class Theme:
                 continue
             hw = int(10 * math.sqrt(q) / 9.0)
             bg.hline(203 - hw, 190 + dy, hw * 2 + 1, self.c_wood)
-        fill_rect(bg, 193, 190, 21, 16, self.c_wood)
+        fill_rect(bg, 193, 190, 21, 50, self.c_wood)
         for dy in range(-10, 1):
             q = 100 - dy * dy
             if q < 0:
@@ -473,36 +496,11 @@ class Theme:
             hw = int(11 * math.sqrt(q) / 10.0)
             bg.px(203 - hw, 190 + dy, c_gold_d)
             bg.px(203 + hw, 190 + dy, c_gold_d)
-        bg.vline(203, 184, 22, self.c_wood_hi)
-        bg.hline(192, 206, 23, c_gold_d)
+        bg.vline(203, 184, 56, self.c_wood_hi)
+        bg.vline(192, 190, 50, c_gold_d)
+        bg.vline(214, 190, 50, c_gold_d)
         bg.px(200, 197, c_gold)
         bg.px(206, 197, c_gold)
-        # ---- 檐下小灯笼 ----
-        self._lantern(bg, 166, 161, 5, 6)
-        self._lantern(bg, 235, 161, 5, 6)
-
-    def _ground(self, bg):
-        fill_rect(bg, 0, HORIZON, 240, 34, self.c_ground_d)
-        bg.hline(0, HORIZON, 240, self.c_ground)
-        bg.hline(0, 220, 240, self.c_ground_m)
-        bg.hline(0, 237, 240, self.c_ground_m)
-        for xx in range(14, 240, 34):
-            bg.vline(xx, 208, 11, self.c_ground_m)
-        for xx in range(30, 240, 42):
-            bg.vline(xx, 222, 14, self.c_ground_m)
-        # 散落彩屑
-        random.seed(37)
-        cc = (bg.tint(self.c_red, 0.62), bg.tint(self.c_gold, 0.62),
-              bg.tint(self.c_amber, 0.60), bg.tint(self.c_pink, 0.55),
-              bg.tint(self.c_red_m, 0.62))
-        for i in range(30):
-            x = random.randint(4, 234)
-            y = random.randint(209, 235)
-            c = cc[i % 5]
-            if i & 1:
-                bg.hline(x, y, 2, c)
-            else:
-                bg.px(x, y, c)
 
     # ---------------- 烟花生成 ----------------
     def _launch(self, kind=None):
@@ -512,7 +510,7 @@ class Theme:
             ty = float(random.randint(52, 98))
         else:
             x = random.randint(108, 150)
-            y = 202.0
+            y = 234.0
             ty = float(random.randint(46, 88))
         if kind is None:
             kind = self.next_kind
@@ -669,7 +667,6 @@ class Theme:
             k = 3.0
         self.t += k
         t = self.t
-        self.tassel_t += 0.02 * k
 
         # ---- 烟花：自动轮换种类发射 ----
         self.launch_t -= k
@@ -784,8 +781,8 @@ class Theme:
         else:
             self.lion_x += self.lion_dir * spd * k
             self.lion_ph += (0.30 * spd + 0.035) * k
-            if self.lion_x > 166.0 and self.lion_dir > 0:
-                self.lion_x = 166.0
+            if self.lion_x > 150.0 and self.lion_dir > 0:
+                self.lion_x = 150.0
                 self.lion_turn = 14.0
                 self.lion_flip = False
             elif self.lion_x < 100.0 and self.lion_dir < 0:
@@ -805,11 +802,11 @@ class Theme:
                 self.blink_wait = 80.0 + random.uniform(0, 90)
 
         # ---- 小朋友：跟着狮子跑 ----
-        target = self.lion_x + self.lion_dir * 50.0
-        if target < 22.0:
-            target = 22.0
-        elif target > 214.0:
-            target = 214.0
+        target = self.lion_x + self.lion_dir * 66.0
+        if target < 20.0:
+            target = 20.0
+        elif target > 222.0:
+            target = 222.0
         d = target - self.child_x
         step = d * 0.065
         if step > 1.5:
@@ -863,14 +860,11 @@ class Theme:
                 cv.px(s[0], s[1] + 1, self.c_star_d)
             elif b > -0.2:
                 cv.px(s[0], s[1], self.c_star_d)
-        # 灯笼流苏轻摆
-        tt = self.tassel_t
-        for i in range(len(self.tassels)):
-            cx = self.tassels[i][0]
-            cy = self.tassels[i][1]
-            dx = int(s64(tt + i * 1.3) * 2.2)
-            cv.line(cx, cy, cx + dx, cy + 5, self.c_gold)
-            cv.px(cx + dx, cy + 6, self.c_red)
+        # 场景灯笼：绕挂点低频轻摆（整只灯 + 流苏）
+        lans = self.lanterns
+        for i in range(len(lans)):
+            self._lantern_live(cv, lans[i], t)
+
         # 窗内烛火闪
         for i in range(len(self.wins)):
             wx = self.wins[i][0]
@@ -939,6 +933,283 @@ class Theme:
         self._draw_lion(cv)
         self._draw_child(cv)
 
+    # ---------------- 造型精灵（setup 预渲染一次，每帧透明贴图） ----------------
+    def _build_sprites(self):
+        from core.canvas import Canvas
+        # 小绒球/圆点精灵（r 大→小 三层同心圆，size = 2*r1+1）
+        self.pom_ruff = self._mk_pom(6, self.c_gold_d, 4, self.c_amber_hi, 1, self.c_gold)
+        self.pom_knee = self._mk_pom(3, self.c_gold_d, 2, self.c_amber_hi, 0, 0)
+        self.pom_ank = self._mk_pom(3, self.c_gold_d, 2, self.c_white, 0, 0)
+        self.pom_ankf = self._mk_pom(2, self.c_amber_d, 1, self.c_amber_hi, 0, 0)
+        self.pom_tail = self._mk_pom(5, self.c_gold_d, 3, self.c_amber_hi, 1, self.c_gold)
+        self.pom_tail2 = self._mk_pom(5, self.c_gold_d, 3, self.c_amber_hi, 2, self.c_amber)
+        self.pom_root = self._mk_pom(3, self.c_red_d, 2, self.c_red_m, 0, 0)
+        self.pom_hand = self._mk_pom(2, self.c_gold_d, 1, self.c_face, 0, 0)
+        self.pom_hem = self._mk_pom(2, self.c_gold_d, 1, self.c_white, 0, 0)
+        self.pom_hem2 = self._mk_pom(2, self.c_gold_d, 1, self.c_amber_hi, 0, 0)
+        # 灯笼灯身（大/小两种尺寸）：灯身+竖筋+高光+顶盖+底盖
+        self.lan_big = self._mk_lantern(6, 7)
+        self.lan_sml = self._mk_lantern(5, 6)
+        ro = self._paint_lion_head(False)
+        rb = self._paint_lion_head(True)
+        # 狮头精灵集：(朝向档位 f=全宽/h=半宽/q=四分之一宽, 眨眼, 朝右=1/朝左=0) → (buf, w, 锚 x)
+        ls = {}
+        for lv, w2 in (("f", L_SPR_W), ("h", 27), ("q", 14)):
+            for bl, src in ((0, ro), (1, rb)):
+                if lv == "f":
+                    b = src
+                    ax2 = L_SPR_AX
+                else:
+                    b, ax2 = _squish_buf(src, L_SPR_W, L_SPR_H, L_SPR_AX, w2)
+                ls[(lv, bl, 1)] = (b, w2, ax2)
+                ls[(lv, bl, 0)] = (_flip_buf(b, w2, L_SPR_H), w2, w2 - 1 - ax2)
+        self.lspr = ls
+        cb = self._paint_child_body()
+        self.cspr_body_r = cb
+        self.cspr_body_l = _flip_buf(cb, C_BODY_W, C_BODY_H)
+        ch = self._paint_child_head(False)
+        chb = self._paint_child_head(True)
+        self.cspr_head_r = ch
+        self.cspr_head_rb = chb
+        self.cspr_head_l = _flip_buf(ch, C_HEAD_W, C_HEAD_H)
+        self.cspr_head_lb = _flip_buf(chb, C_HEAD_W, C_HEAD_H)
+
+    def _mk_pom(self, r1, c1, r2, c2, r3, c3):
+        from core.canvas import Canvas
+        n = r1 * 2 + 1
+        cv = Canvas(n, n)
+        fdisc(cv, r1, r1, r1, c1)
+        if r2 > 0:
+            fdisc(cv, r1, r1, r2, c2)
+        if r3 > 0:
+            fdisc(cv, r1, r1, r3, c3)
+        return cv.buf
+
+    def _mk_lantern(self, rx, ry):
+        from core.canvas import Canvas
+        w = rx * 2 + 3
+        h = ry * 2 + 3
+        cv = Canvas(w, h)
+        cx = w >> 1
+        cy = h >> 1
+        c_red = self.c_red
+        cv.line(cx - rx // 2 - 1, cy - ry - 1, cx - rx // 2 - 1 + (rx + 2) - 1, cy - ry - 1, self.c_gold)
+        fell(cv, cx, cy, rx, ry, c_red)
+        cv.line(cx - rx // 2, cy - ry + 2, cx - rx // 2, cy - ry + 2 + (ry * 2 - 3) - 1, self.c_red_d)
+        cv.line(cx + rx // 2, cy - ry + 2, cx + rx // 2, cy - ry + 2 + (ry * 2 - 3) - 1, self.c_red_d)
+        cv.line(cx - rx + 2, cy - 2, cx - rx + 2, cy - 2 + 4 - 1, self.c_red_m)
+        cv.line(cx - rx // 2 - 1, cy + ry, cx - rx // 2 - 1 + (rx + 2) - 1, cy + ry, self.c_gold)
+        return (cv.buf, w, h, cx, cy)
+
+    def _paint_lion_head(self, blink):
+        from core.canvas import Canvas
+        cv = Canvas(L_SPR_W, L_SPR_H)
+        c_red = self.c_red
+        c_red_m = self.c_red_m
+        c_red_d = self.c_red_d
+        c_gold = self.c_gold
+        c_gold_d = self.c_gold_d
+        c_amber = self.c_amber
+        c_amber_hi = self.c_amber_hi
+        c_white = self.c_white
+        hx = L_SPR_AX
+        hy = L_SPR_AY
+        # 鬃毛卷毛绒球
+        for mi in range(len(L_MANE)):
+            mf = L_MANE[mi]
+            px_ = hx + mf[0]
+            py_ = hy + mf[1]
+            fdisc(cv, px_, py_, mf[2] + 1, c_gold_d)
+            if mi & 1:
+                fdisc(cv, px_, py_, mf[2] - 1, c_amber_hi)
+            else:
+                fdisc(cv, px_, py_, mf[2] - 1, c_white)
+            fdisc(cv, px_, py_, 1, c_gold)
+        # 耳朵
+        earx = hx - 18
+        eary = hy - 5
+        fdisc(cv, earx, eary, 5, c_gold_d)
+        fdisc(cv, earx, eary, 4, c_red_m)
+        fdisc(cv, earx, eary, 2, c_amber_hi)
+        cv.px(earx, eary, c_red)
+        # 头壳
+        fell(cv, hx, hy, 16, 15, c_red_d)
+        fell(cv, hx, hy, 14, 13, c_gold)
+        # 额饰
+        fdx = hx - 5
+        fdy = hy - 6
+        fdisc(cv, fdx, fdy, 5, c_red_d)
+        fdisc(cv, fdx, fdy, 4, c_red_m)
+        fdisc(cv, fdx, fdy, 2, c_gold)
+        cv.px(fdx, fdy, c_red_d)
+        cv.line(hx + 2, hy - 11, hx + 8, hy - 9, c_red_m)
+        cv.line(hx + 1, hy - 9, hx + 6, hy - 7, c_red_m)
+        # 吻部
+        snx = hx + 11
+        sny = hy + 3
+        fell(cv, snx, sny, 12, 10, c_red_d)
+        fell(cv, snx, sny, 10, 9, c_amber)
+        # 鼻头
+        nx_ = hx + 15
+        ny_ = hy
+        fdisc(cv, nx_, ny_, 5, c_red_d)
+        fdisc(cv, nx_, ny_, 4, c_red_m)
+        fdisc(cv, nx_ - 1, ny_ - 1, 1, c_amber_hi)
+        cv.px(nx_ + 1, ny_, c_red_d)
+        cv.px(nx_ + 1, ny_ + 2, c_red_d)
+        cv.line(hx + 8, hy - 5, nx_ - 2, ny_ - 3, c_gold_d)
+        cv.line(hx + 6, hy - 7, hx + 10, hy - 6, c_amber_hi)
+        # 眼睛
+        ex = hx + 2
+        ey = hy - 6
+        if blink:
+            cv.line(ex - 5, ey, ex + 5, ey, c_red_d)
+            cv.line(ex - 4, ey - 1, ex + 4, ey - 1, c_red_m)
+            cv.line(ex - 3, ey + 1, ex + 3, ey + 1, c_red_m)
+        else:
+            fdisc(cv, ex, ey, 6, c_red_d)
+            fdisc(cv, ex, ey, 5, c_red_m)
+            fdisc(cv, ex, ey, 4, c_white)
+            px2 = ex + 1
+            fdisc(cv, px2, ey, 3, self.c_coal)
+            cv.px(px2 - 1, ey - 1, c_white)
+            cv.px(px2, ey - 1, c_white)
+        # 白眉
+        cv.line(hx - 3, hy - 14, hx + 6, hy - 14, c_white)
+        cv.line(hx - 2, hy - 15, hx + 5, hy - 15, c_amber_hi)
+        cv.line(hx + 6, hy - 14, hx + 12, hy - 11, c_white)
+        # 脸颊红卷纹
+        cv.line(hx - 6, hy + 3, hx - 2, hy + 5, c_red_m)
+        cv.line(hx - 2, hy + 5, hx - 1, hy + 3, c_red_m)
+        # 角
+        h1x = hx + 1
+        h1y = hy - 14
+        h2x = hx
+        h2y = hy - 21
+        h3x = hx + 4
+        h3y = hy - 27
+        h4x = hx + 10
+        h4y = hy - 29
+        cv.line(h1x, h1y + 2, h2x, h2y + 2, c_red_d)
+        cv.line(h2x, h2y + 2, h3x, h3y + 2, c_red_d)
+        cv.line(h3x, h3y + 2, h4x, h4y + 2, c_red_d)
+        cv.line(h1x, h1y + 1, h2x, h2y + 1, c_red_d)
+        cv.line(h2x, h2y + 1, h3x, h3y + 1, c_red_d)
+        cv.line(h3x, h3y + 1, h4x, h4y + 1, c_red_d)
+        cv.line(h1x, h1y, h2x, h2y, c_gold)
+        cv.line(h2x, h2y, h3x, h3y, c_gold)
+        cv.line(h3x, h3y, h4x, h4y, c_gold)
+        cv.line(h1x, h1y - 1, h2x, h2y - 1, c_amber_hi)
+        cv.line(h2x, h2y - 1, h3x, h3y - 1, c_amber_hi)
+        fdisc(cv, h4x, h4y - 1, 4, c_red_d)
+        fdisc(cv, h4x, h4y - 1, 3, c_red)
+        cv.px(h4x - 1, h4y - 2, c_gold)
+        return cv.buf
+
+    def _paint_child_body(self):
+        from core.canvas import Canvas
+        cv = Canvas(C_BODY_W, C_BODY_H)
+        c_red = self.c_red
+        c_gold = self.c_gold
+        c_gold_d = self.c_gold_d
+        ax = C_BODY_AX
+        ay = C_BODY_AY
+        for dy in range(-27, -10):
+            if dy <= -25:
+                w = 5
+            elif dy <= -14:
+                w = 6
+            else:
+                w = 7
+            cv.line(ax - w, ay + dy, ax + w, ay + dy, c_red)
+        cv.line(ax - 7, ay - 11, ax + 7, ay - 11, c_gold)
+        cv.line(ax - 6, ay - 12, ax + 6, ay - 12, c_gold_d)
+        cv.line(ax + 1, ay - 26, ax + 1, ay - 13, c_gold)
+        for by_ in (-24, -20, -16):
+            cv.px(ax + 2, ay + by_, c_gold)
+        cv.line(ax - 4, ay - 27, ax + 1, ay - 23, c_gold)
+        cv.line(ax + 5, ay - 27, ax + 1, ay - 23, c_gold)
+        return cv.buf
+
+    def _paint_child_head(self, blink):
+        from core.canvas import Canvas
+        cv = Canvas(C_HEAD_W, C_HEAD_H)
+        c_red = self.c_red
+        c_red_m = self.c_red_m
+        c_red_d = self.c_red_d
+        c_gold = self.c_gold
+        c_gold_d = self.c_gold_d
+        c_white = self.c_white
+        c_face = self.c_face
+        c_coal = self.c_coal
+        cx = C_HEAD_AX
+        cy = C_HEAD_AY
+        # 脸
+        fell(cv, cx, cy, 7, 7, c_gold_d)
+        fell(cv, cx, cy, 6, 6, c_face)
+        # 眼睛
+        if blink:
+            cv.line(cx - 4, cy, cx - 2, cy, c_coal)
+            cv.line(cx + 2, cy, cx + 4, cy, c_coal)
+        else:
+            cv.line(cx - 4, cy, cx - 3, cy, c_coal)
+            cv.line(cx - 4, cy + 1, cx - 3, cy + 1, c_coal)
+            cv.line(cx + 3, cy, cx + 4, cy, c_coal)
+            cv.line(cx + 3, cy + 1, cx + 4, cy + 1, c_coal)
+            cv.px(cx - 4, cy, c_white)
+            cv.px(cx + 3, cy, c_white)
+        cv.px(cx - 5, cy + 2, self.c_pink)
+        cv.px(cx + 4, cy + 2, self.c_pink)
+        cv.line(cx - 1, cy + 4, cx + 1, cy + 4, c_red)
+        cv.px(cx - 2, cy + 3, c_red)
+        cv.px(cx + 2, cy + 3, c_red)
+        # 虎头帽
+        for edx in (-6, 6):
+            ex_ = cx + edx
+            ey_ = cy - 8
+            fdisc(cv, ex_, ey_, 3, c_red_d)
+            fdisc(cv, ex_, ey_, 2, c_gold)
+            cv.px(ex_, ey_, c_red_m)
+        fell(cv, cx, cy - 6, 8, 5, c_red_d)
+        fell(cv, cx, cy - 6, 7, 4, c_gold)
+        cv.line(cx - 2, cy - 10, cx + 2, cy - 10, c_red)
+        cv.line(cx - 2, cy - 8, cx + 2, cy - 8, c_red)
+        cv.line(cx, cy - 10, cx, cy - 8, c_red)
+        cv.line(cx - 7, cy - 5, cx - 6, cy - 3, c_red_m)
+        cv.line(cx + 7, cy - 5, cx + 6, cy - 3, c_red_m)
+        for fdx in (-7, -4, -1, 2, 5):
+            fdisc(cv, cx + fdx + 1, cy - 3, 2, c_gold_d)
+            fdisc(cv, cx + fdx + 1, cy - 3, 1, c_white)
+        fdisc(cv, cx, cy - 11, 3, c_red_d)
+        fdisc(cv, cx, cy - 11, 2, c_red_m)
+        cv.px(cx, cy - 11, c_gold)
+        return cv.buf
+
+    def _lantern_live(self, cv, l, t):
+        px_ = l[0]
+        py_ = l[1]
+        cx = l[2]
+        cy = l[3]
+        rx = l[4]
+        ry = l[5]
+        dx = int(s64(t * 0.032 + l[6]) * l[7])
+        c_red = self.c_red
+        c_red_m = self.c_red_m
+        c_red_d = self.c_red_d
+        c_gold = self.c_gold
+        c_gold_d = self.c_gold_d
+        x = cx + dx
+        # 挂绳
+        cv.line(px_, py_, x, cy - ry - 1, self.c_gold_d)
+        # 灯身（顶盖+灯身+竖筋+高光+底盖）整块贴图
+        sp = self.lan_big if ry == 7 else self.lan_sml
+        cv.blit_key(x - sp[3], cy - sp[4], sp[0], sp[1], sp[2])
+        # 流苏（比灯身略滞后、摆幅更大）
+        dx2 = dx + int(s64(t * 0.032 + l[6] + 0.45) * 1.4)
+        cv.line(x, cy + ry + 1, x + dx2, cy + ry + 5, self.c_gold)
+        cv.px(x + dx2, cy + ry + 5, self.c_amber)
+        cv.px(x + dx2, cy + ry + 6, self.c_red)
+
     def _draw_lion(self, cv):
         c_red = self.c_red
         c_red_m = self.c_red_m
@@ -946,214 +1217,225 @@ class Theme:
         c_gold = self.c_gold
         c_gold_d = self.c_gold_d
         c_amber = self.c_amber
-        m = self.lion_dir
-        turning = False
+        c_amber_hi = self.c_amber_hi
+        c_amber_d = self.c_amber_d
+        c_white = self.c_white
+        # 原地转身：横向定点压扁（xm=±32 为原宽）
+        xm = 32 if self.lion_dir > 0 else -32
         if self.lion_turn > 0:
             tt = self.lion_turn
             if tt < 7.0:
-                m = m * (1.0 - tt / 7.0)
+                f = 1.0 - tt / 7.0
             else:
-                m = m * ((tt - 7.0) / 7.0)
-            turning = True
+                f = (tt - 7.0) / 7.0
+            if self.lion_dir < 0:
+                f = -f
+            xm = int(f * 32.0)
         ox = int(self.lion_x)
         g = self.lion_ph
-        oy = int(236.0 + self.lion_hop_y + int(s64(g * 2.0 + 0.5) * 1.5))
+        oy = int(236.0 + self.lion_hop_y + int(s64(g * 2.0 + 0.5) * 1.4))
+        tuck = int(self.lion_tuck * 5.0)
+        sgn = 1 if xm >= 0 else -1
 
-        # ---- 布身节点（预分配数组，整数坐标）----
+        # ---- 1. 狮尾（粗绒尾 + 红飘带，在最后层）----
+        tx0 = ox + ((-25 * xm) >> 5)
+        ty0 = oy - 27
+        w1 = int(s64(g * 2.0 - 5.0) * 2.4)
+        w2 = int(s64(g * 2.0 - 5.7) * 3.0)
+        w3 = int(s64(g * 2.0 - 6.4) * 2.4)
+        m1x = ox + ((-31 * xm) >> 5)
+        m1y = oy - 33 + w1
+        e1x = ox + ((-35 * xm) >> 5)
+        e1y = oy - 39 + w1
+        cv.line(ox + ((-27 * xm) >> 5), oy - 25, ox + ((-35 * xm) >> 5), oy - 24 + w3, c_red_m)
+        cv.line(ox + ((-35 * xm) >> 5), oy - 24 + w3, ox + ((-39 * xm) >> 5), oy - 21 + w3, c_red)
+        cv.line(tx0, ty0, m1x, m1y, c_gold)
+        cv.line(tx0, ty0 + 1, m1x, m1y + 1, c_gold)
+        cv.line(m1x, m1y, e1x, e1y, c_gold)
+        cv.line(m1x, m1y + 1, e1x, e1y + 1, c_gold)
+        # 尾梢一簇大绒球
+        for ti in range(3):
+            if ti == 0:
+                px_ = e1x
+                py_ = e1y - 1
+            elif ti == 1:
+                px_ = ox + ((-39 * xm) >> 5)
+                py_ = oy - 34 + w2
+            else:
+                px_ = ox + ((-36 * xm) >> 5)
+                py_ = oy - 29 + w2
+            if ti == 1:
+                blit_c(cv, px_, py_, self.pom_tail2, 11)
+            else:
+                blit_c(cv, px_, py_, self.pom_tail, 11)
+            cv.px(px_, py_, c_white)
+        blit_c(cv, tx0, ty0, self.pom_root, 7)
+
+        # ---- 2. 布身（波浪起伏的狮被）----
         xt = self._xt
         yt = self._yt
         yb = self._yb
         ym = self._ym
-        if not turning:
-            if m > 0:
-                for i in range(5):
-                    xt[i] = ox + L_TXP[i][0]
-            else:
-                for i in range(5):
-                    xt[i] = ox + L_TXN[i][0]
-        else:
-            for i in range(5):
-                xt[i] = ox + int(m * L_TX[i])
         for i in range(5):
-            wv = s64(g * 2.0 - i * 0.9 - 0.4) * (1.2 + i * 0.6)
-            a_ = oy + int(L_TY[i] + wv)
-            b_ = oy + int(L_BY[i] + wv * 0.8)
-            yt[i] = a_
-            yb[i] = b_
-            ym[i] = a_ + ((b_ - a_) >> 1)
-
-        sgn = 1 if m > 0 else -1
-        # ---- 布面填充（整数分段，无浮点分配）+ 金线 ----
+            wv = s64(g * 2.0 - i * 0.9 - 0.4) * (1.0 + i * 0.55)
+            xt[i] = ox + ((L_NX[i] * xm) >> 5)
+            yt[i] = oy + int(L_NT[i] + wv)
+            yb[i] = oy + int(L_NB[i] + wv * 0.75)
+            ym[i] = yt[i] + ((yb[i] - yt[i]) >> 1)
+        # 逐列填充（亮红布面 + 下摆暗红阴影）
         for i in range(4):
             x0 = xt[i]
             x1 = xt[i + 1]
-            a0 = yt[i]
+            if x0 == x1:
+                continue
+            st = -1 if x1 < x0 else 1
+            n = x1 - x0
+            if n < 0:
+                n = -n
+            t0 = yt[i]
+            t1 = yt[i + 1]
             b0 = yb[i]
-            a1 = yt[i + 1]
             b1 = yb[i + 1]
-            d0 = b0 - a0
-            d1 = b1 - a1
-            q0 = d0 >> 3
-            q1 = d1 >> 3
-            cv.line(x0, a0 + q0, x1, a1 + q1, c_red_d)
-            cv.line(x0, a0 + (d0 >> 2), x1, a1 + (d1 >> 2), c_red_d)
-            cv.line(x0, a0 + (d0 >> 2) + q0, x1, a1 + (d1 >> 2) + q1, c_red_d)
-            cv.line(x0, a0 + (d0 >> 1), x1, a1 + (d1 >> 1), c_red_d)
-            cv.line(x0, a0 + (d0 >> 1) + (d0 >> 2), x1,
-                    a1 + (d1 >> 1) + (d1 >> 2), c_red_d)
-            cv.line(x0, a0 + d0 - q0, x1, a1 + d1 - q1, c_red_d)
-            cv.line(x0, a0 + 2, x1, a1 + 2, c_gold_d)
-        # 上沿亮红 / 下摆金边 / 中脊金线
+            for j in range(n):
+                xx = x0 + j * st
+                a = t0 + ((t1 - t0) * j) // n
+                b = b0 + ((b1 - b0) * j) // n
+                d = b - a
+                if d < 4:
+                    continue
+                q = d >> 2
+                cv.line(xx, a + 2, xx, (a + 2) + (d - 2 - q) - 1, c_red)
+                cv.line(xx, b - q, xx, (b - q) + (q) - 1, c_red_d)
+        # 上沿亮边 / 下摆金边
         for i in range(4):
-            cv.line(xt[i], yt[i], xt[i + 1], yt[i + 1], c_red)
-            cv.line(xt[i], yb[i], xt[i + 1], yb[i + 1], c_amber)
-            cv.line(xt[i], ym[i], xt[i + 1], ym[i + 1], c_gold_d)
-        # 金扣点 + 下摆穗子
-        for i in (1, 2, 3):
-            cv.px(xt[i], ym[i], c_gold)
-            cv.px(xt[i] + sgn, ym[i], c_gold)
-        for i in range(5):
-            dx = 1 + int(s64(g * 2.0 - i) * 0.8)
-            cv.line(xt[i], yb[i], xt[i] + dx * sgn, yb[i] + 2, c_gold)
+            cv.line(xt[i], yt[i] + 2, xt[i + 1], yt[i + 1] + 2, c_amber_hi)
+            cv.line(xt[i], yb[i], xt[i + 1], yb[i + 1], c_gold)
+        # 随布身起伏的一道金绣带 + 鳞点
+        for i in range(4):
+            d0 = yb[i] - yt[i]
+            d1 = yb[i + 1] - yt[i + 1]
+            cv.line(xt[i], yt[i] + ((d0 * 2) // 3), xt[i + 1], yt[i + 1] + ((d1 * 2) // 3), c_gold_d)
+            cv.line(xt[i], yt[i] + (d0 // 3), xt[i + 1], yt[i + 1] + (d1 // 3), c_gold)
+            cv.px(xt[i], yt[i] + (d0 // 3), c_amber_hi)
+        # 下摆一圈绒球穗（密一点连成毛边）
+        for i in range(4):
+            x0 = xt[i]
+            x1 = xt[i + 1]
+            if x0 == x1:
+                continue
+            st = -1 if x1 < x0 else 1
+            n = x1 - x0
+            if n < 0:
+                n = -n
+            b0 = yb[i]
+            b1 = yb[i + 1]
+            j = 1
+            while j < n:
+                xx = x0 + j * st
+                bb = b0 + ((b1 - b0) * j) // n
+                if j & 4:
+                    blit_c(cv, xx, bb + 1, self.pom_hem2, 5)
+                else:
+                    blit_c(cv, xx, bb + 1, self.pom_hem, 5)
+                j += 4
 
-        # ---- 狮尾（三绺摆动的尾毛）----
-        tx_ = xt[4]
-        ty_ = ym[4]
-        e1 = oy + yt[4] - 1 + int(s64(g * 2.0 - 5.0) * 2.0)
-        e2 = ty_ + int(s64(g * 2.0 - 5.6) * 2.6)
-        e3 = oy + yb[4] + 2 + int(s64(g * 2.0 - 6.2) * 1.5)
-        if not turning:
-            tx1 = ox - 28 * sgn
-            tx2 = ox - 30 * sgn
-            tx3 = ox - 27 * sgn
-        else:
-            tx1 = ox + int(m * -28.0)
-            tx2 = ox + int(m * -30.0)
-            tx3 = ox + int(m * -27.0)
-        cv.line(tx_, ty_, tx1, e1, c_gold)
-        cv.line(tx_, ty_, tx2, e2, c_gold)
-        cv.line(tx_, ty_, tx3, e3, c_gold_d)
-
-        # ---- 四条腿（对角步 + 抬蹄；腾空收腿）----
-        tuck = int(self.lion_tuck * 4.5)
-        for (lx, ph, yt0) in L_LEGS:
-            sw = int(s64(g + ph) * 3.4)
+        # ---- 3. 四条腿（对角步 + 抬蹄 + 收腿；前腿膝朝前、后腿飞节朝后）----
+        for li in range(4):
+            lg = L_LEGS[li]
+            lx = lg[0]
+            ph = lg[1]
+            sw = int(s64(g + ph) * 4.0)
             lift = s64(g + ph + 1.1)
             if lift < 0.0:
                 lift = 0.0
-            fyo = oy + int(-2.0 - lift * 2.6) - tuck
-            kx_ = lx + ((sw * 11) // 20) + 1
-            kyo = ((oy + yt0 + fyo) >> 1) - 1
-            if not turning:
-                xh = ox + lx * sgn
-                xk = ox + kx_ * sgn
-                xf = ox + (lx + sw) * sgn
+            hy_ = oy + lg[2]
+            fy_ = oy - 2 - int(lift * 3.0) - tuck
+            hx_ = ox + ((lx * xm) >> 5)
+            kx_ = ox + (((lx + lg[3] * 4 + (sw >> 1)) * xm) >> 5)
+            ky_ = (hy_ + fy_) >> 1
+            fx_ = ox + (((lx + sw) * xm) >> 5)
+            if lg[4]:
+                c_leg = c_gold
+                cv.line(hx_, hy_, kx_, ky_, c_leg)
+                cv.line(hx_, hy_ + 1, kx_, ky_ + 1, c_leg)
+                cv.line(hx_, hy_ + 2, kx_, ky_ + 2, c_amber_d)
+                cv.line(kx_, ky_, fx_, fy_, c_leg)
+                cv.line(kx_, ky_ + 1, fx_, fy_ + 1, c_leg)
+                cv.line(kx_, ky_ + 2, fx_, fy_ + 2, c_amber_d)
+                # 膝部绒球 / 踝部白毛（小精灵贴图）
+                blit_c(cv, kx_, ky_, self.pom_knee, 7)
+                blit_c(cv, fx_ - sgn, fy_ - 5, self.pom_ank, 7)
+                # 蹄（金面红底）
+                cv.line(fx_ - 3, fy_, (fx_ - 3) + (8) - 1, fy_, c_red_d)
+                cv.line(fx_ - 3, fy_, (fx_ - 3) + (7) - 1, fy_, c_amber)
+                cv.line(fx_ - 3, fy_ + 1, (fx_ - 3) + (7) - 1, fy_ + 1, c_red_m)
+                cv.px(fx_ + 4, fy_, c_amber)
             else:
-                xh = ox + int(m * lx)
-                xk = ox + int(m * kx_)
-                xf = ox + int(m * (lx + sw))
-            # 两像素宽：同一条腿上下错 1px 再画一遍
-            cv.line(xh, oy + yt0, xk, kyo, c_gold)
-            cv.line(xk, kyo, xf, fyo, c_gold)
-            cv.line(xh, oy + yt0 + 1, xk, kyo + 1, c_gold)
-            cv.line(xk, kyo + 1, xf, fyo + 1, c_gold)
-            cv.line(xk - 1, kyo - 1, xk + 1, kyo + 1, c_red_m)
-            cv.line(xf - 2 * sgn, fyo, xf + 2 * sgn, fyo, c_amber)
-            cv.line(xf - 2 * sgn, fyo + 1, xf + 2 * sgn, fyo + 1, c_red_m)
+                cv.line(hx_, hy_, kx_, ky_, c_gold_d)
+                cv.line(kx_, ky_, fx_, fy_, c_gold_d)
+                cv.line(kx_, ky_ + 1, fx_, fy_ + 1, c_gold_d)
+                blit_c(cv, fx_ - sgn, fy_ - 4, self.pom_ankf, 5)
+                cv.line(fx_ - 3, fy_, (fx_ - 3) + (7) - 1, fy_, c_amber_d)
+                cv.line(fx_ - 3, fy_ + 1, (fx_ - 3) + (7) - 1, fy_ + 1, c_red_d)
 
-        # ---- 狮头 ----
-        jaw = 1.8 + 1.8 * s64(g * 2.0 + 0.4)
+        # ---- 4. 脖圈白毛（连接布身与狮头的蓬松围脖）----
+        for ri in range(4):
+            rf = L_RUFF[ri]
+            px_ = ox + ((rf[0] * xm) >> 5)
+            py_ = oy + rf[1]
+            blit_c(cv, px_, py_, self.pom_ruff, 13)
+            cv.px(px_ - sgn, py_ - 1, c_white)
+
+        # ---- 5. 狮头（鬃毛→耳→头壳→额饰→吻部→鼻→眼→眉→角 预渲染精灵，整块透明贴图）----
+        hsx = int(s64(g * 2.0 + 1.0) * 1.8)
+        hsink = int(s64(g * 2.0 + 2.0) * 1.4) - int(self.lion_tuck * 2.0)
+        hx = ox + (((25 + hsx) * xm) >> 5)
+        hy = oy - 42 + hsink
+        am = xm if xm >= 0 else -xm
+        lv = "f" if am >= 20 else ("h" if am >= 9 else "q")
+        spr = self.lspr[(lv, 1 if self.lion_blink > 0 else 0, 1 if xm >= 0 else 0)]
+        cv.blit_key(hx - spr[2], hy - L_SPR_AY, spr[0], spr[1], L_SPR_H)
+
+        # 5.6 张口：口腔 / 白牙 / 舌头 / 下颌 / 白须（随步态实时绘制）
+        jaw = 2.0 + 3.0 * s64(g * 2.0 + 0.4)
         if jaw < 0.0:
             jaw = 0.0
-        hsx = int(s64(g * 2.0 + 1.0) * 1.5)
-        hsink = int(s64(g * 2.0 + 2.0) * 1.1) - int(self.lion_tuck * 2.0)
-        if not turning:
-            HX = ox + (15 + hsx) * sgn
-            HY = oy - 37 + hsink
-            j1 = HY + int(2.0 + jaw)
-            j2 = HY + int(5.0 + jaw * 0.85)
-            j3 = HY + int(5.0 + jaw * 0.6)
-            # 下颌 + 舌头（先画）
-            cv.line(HX + 15 * sgn, j1, HX + 10 * sgn, j2, c_red)
-            cv.line(HX + 10 * sgn, j2, HX + 2 * sgn, j3, c_red)
-            cv.line(HX + 2 * sgn, j3, HX - 2 * sgn, HY + 3, c_red)
-            cv.line(HX - 2 * sgn, HY + 3, HX + 15 * sgn, j1, c_red)
-            cv.line(HX + 8 * sgn, HY + int(3.2 + jaw * 0.7),
-                    HX + 13 * sgn, HY + int(2.2 + jaw * 0.9), self.c_pink)
-            # 上颚暗红底
-            if sgn > 0:
-                for (ry, rx0, rx1) in L_FILL:
-                    cv.line(HX + rx0, HY + ry, HX + rx1, HY + ry, c_red_d)
-                pl_int(cv, HX, HY, L_HEAD_P, c_red, True)
-                pl_int(cv, HX, HY, L_HORN_P, c_gold)
-                pl_int(cv, HX, HY, L_EAR_P, c_gold)
-                cv.line(HX - 1, HY - 11, HX - 2, HY - 15, c_gold_d)
-                cv.line(HX - 2, HY - 15, HX, HY - 19, c_gold_d)
-                cv.line(HX - 7, HY - 9, HX - 10, HY - 11, c_red_m)
-                cv.line(HX - 2, HY - 10, HX + 4, HY - 11, c_gold)
-                cv.line(HX + 4, HY - 11, HX + 10, HY - 9, c_gold)
-                cv.line(HX + 13, HY - 6, HX + 17, HY - 4, c_gold)
-                cv.line(HX + 18, HY, HX + 22, HY + 2, self.c_white)
-                cv.line(HX + 18, HY - 2, HX + 22, HY - 3, self.c_white)
-                cv.px(HX + 13, HY + 2, self.c_white)
-                for i in range(3):
-                    wv = int(s64(g * 2.0 - i * 0.8) * 1.8)
-                    cv.line(HX - 9, HY - 5 + i * 4, HX - 15 + wv, HY - 7 + i * 4, c_amber)
-                ex = HX + 5
-                px_ = HX + 6
-            else:
-                for (ry, rx0, rx1) in L_FILL:
-                    cv.line(HX - rx1, HY + ry, HX - rx0, HY + ry, c_red_d)
-                pl_int(cv, HX, HY, L_HEAD_N, c_red, True)
-                pl_int(cv, HX, HY, L_HORN_N, c_gold)
-                pl_int(cv, HX, HY, L_EAR_N, c_gold)
-                cv.line(HX + 1, HY - 11, HX + 2, HY - 15, c_gold_d)
-                cv.line(HX + 2, HY - 15, HX, HY - 19, c_gold_d)
-                cv.line(HX + 7, HY - 9, HX + 10, HY - 11, c_red_m)
-                cv.line(HX + 2, HY - 10, HX - 4, HY - 11, c_gold)
-                cv.line(HX - 4, HY - 11, HX - 10, HY - 9, c_gold)
-                cv.line(HX - 13, HY - 6, HX - 17, HY - 4, c_gold)
-                cv.line(HX - 18, HY, HX - 22, HY + 2, self.c_white)
-                cv.line(HX - 18, HY - 2, HX - 22, HY - 3, self.c_white)
-                cv.px(HX - 13, HY + 2, self.c_white)
-                for i in range(3):
-                    wv = int(s64(g * 2.0 - i * 0.8) * 1.8)
-                    cv.line(HX + 9, HY - 5 + i * 4, HX + 15 - wv, HY - 7 + i * 4, c_amber)
-                ex = HX - 5
-                px_ = HX - 6
-            # 眼
-            ey = HY - 4
-            if self.lion_blink > 0:
-                cv.line(ex - 3, ey + 1, ex + 3, ey + 1, self.c_white)
-            else:
-                cv.disc(ex, ey, 2, self.c_white)
-                cv.px(ex, ey, self.c_coal)
-                cv.px(ex + sgn, ey, self.c_coal)
-            # 额头绒球
-            cv.circle(px_, HY - 13, 2, c_red_m)
-            cv.px(px_, HY - 13, c_gold)
-        else:
-            # 原地转身被压扁的几帧：走简化浮点路径
-            HX = ox + int(m * (15 + hsx))
-            HY = oy - 37 + hsink
-            poly_l(cv, HX, HY, m, ((15.0, 2.0 + jaw), (10.0, 5.0 + jaw * 0.85),
-                                   (2.0, 5.0 + jaw * 0.6), (-2.0, 3.0)), c_red, True)
-            for (ry, rx0, rx1) in L_FILL:
-                cv.line(int(HX + m * rx0), HY + ry, int(HX + m * rx1), HY + ry, c_red_d)
-            poly_l(cv, HX, HY, m, L_HEAD, c_red, True)
-            poly_l(cv, HX, HY, m, L_HORN, c_gold)
-            poly_l(cv, HX, HY, m, L_EAR, c_gold)
-            cv.line(int(HX + m * -2.0), HY - 10, int(HX + m * 4.0), HY - 11, c_gold)
-            cv.line(int(HX + m * 4.0), HY - 11, int(HX + m * 10.0), HY - 9, c_gold)
-            ex = int(HX + m * 5.0)
-            ey = HY - 4
-            if self.lion_blink > 0:
-                cv.line(ex - 3, ey + 1, ex + 3, ey + 1, self.c_white)
-            else:
-                cv.disc(ex, ey, 2, self.c_white)
-                cv.px(ex, ey, self.c_coal)
-            cv.px(int(HX + m * 6.0), HY - 13, c_red_m)
-            cv.px(int(HX + m * 6.0), HY - 13, c_gold)
+        jy = int(jaw)
+        mc = hy + 12 + (jy >> 1)
+        fell(cv, hx + ((12 * xm) >> 5), mc, 7, 3 + (jy >> 1), c_red_d)
+        fell(cv, hx + ((11 * xm) >> 5), mc + 2, 4, 2, self.c_pink)
+        cv.px(hx + ((10 * xm) >> 5), mc + 1, c_red_m)
+        # 上排白牙（挂在上唇下沿）
+        tx1 = hx + ((9 * xm) >> 5)
+        tx2 = hx + ((13 * xm) >> 5)
+        tx3 = hx + ((17 * xm) >> 5)
+        cv.line(tx1, hy + 10, (tx1) + (2) - 1, hy + 10, c_white)
+        cv.line(tx2, hy + 11, (tx2) + (2) - 1, hy + 11, c_white)
+        cv.line(tx3, hy + 10, (tx3) + (2) - 1, hy + 10, c_white)
+        # 下颌（金边红里，随开合上下摆动）+ 下排牙
+        lj0x = hx + ((2 * xm) >> 5)
+        lj0y = hy + 13
+        lj1x = hx + ((10 * xm) >> 5)
+        lj1y = hy + 17 + jy
+        lj2x = hx + ((21 * xm) >> 5)
+        lj2y = hy + 12 + jy
+        cv.line(lj0x, lj0y + 1, lj1x, lj1y + 1, c_red_d)
+        cv.line(lj1x, lj1y + 1, lj2x, lj2y + 1, c_red_d)
+        cv.line(lj0x, lj0y, lj1x, lj1y, c_gold)
+        cv.line(lj1x, lj1y, lj2x, lj2y, c_gold)
+        cv.line(lj0x, lj0y - 1, lj1x, lj1y - 1, c_gold)
+        cv.line(lj1x, lj1y - 1, lj2x, lj2y - 1, c_gold)
+        cv.line(lj0x, lj0y, lj1x, lj1y, c_red_m)
+        cv.line(lj1x, lj1y, lj2x, lj2y, c_red_m)
+        cv.px(lj2x, lj2y - 2, c_amber_hi)
+        # 白须（随步轻摆）
+        wb = int(s64(g * 2.0 - 1.0) * 1.2)
+        for bi in range(3):
+            bdx = 7 + bi * 5
+            bx_ = hx + ((bdx * xm) >> 5) + wb
+            by_ = hy + 21 + jy
+            blit_c(cv, bx_, by_, self.pom_ank, 7)
+            cv.px(bx_ + sgn, by_, c_amber_hi)
 
     def _draw_child(self, cv):
         c_red = self.c_red
@@ -1163,110 +1445,111 @@ class Theme:
         c_gold_d = self.c_gold_d
         c_amber = self.c_amber
         c_amber_hi = self.c_amber_hi
-        sgn = self.child_dir
+        c_amber_d = self.c_amber_d
+        c_white = self.c_white
+        c_face = self.c_face
+        c_coal = self.c_coal
+        xm = 32 if self.child_dir > 0 else -32
+        sgn = 1 if xm >= 0 else -1
         ox = int(self.child_x)
         oy = int(238.0 + self.child_hop_y)
         g = self.child_ph
-        bb = int(s64(g * 2.0 + 0.3))
-        oy2 = oy + bb
+        bob = int(s64(g * 2.0 + 0.3) * 1.0)
+        oy2 = oy + bob
+        tuckk = int(-self.child_hop_y * 0.9)
 
-        # ---- 腿（裤 + 鞋，交替迈步）----
-        for (lx, ph) in ((-2, 3.14159), (2, 0.0)):
-            sw = int(s64(g + ph) * 2.6)
-            lift = s64(g + ph + 1.1) * 1.8
+        # ---- 1. 后手臂（摆臂，先画在身后）----
+        sw1 = int(s64(g) * 2.6)
+        sw2 = int(s64(g + 0.4) * 3.8)
+        shx = ox + ((-5 * xm) >> 5)
+        shy = oy2 - 25
+        elx = ox + (((-9 + sw1) * xm) >> 5)
+        ely = oy2 - 21
+        hdx = ox + (((-10 + sw2) * xm) >> 5)
+        hdy = oy2 - 17
+        cv.line(shx, shy, elx, ely, c_red)
+        cv.line(shx, shy + 1, elx, ely + 1, c_red)
+        cv.line(elx, ely, hdx, hdy, c_red_d)
+        cv.line(elx, ely + 1, hdx, hdy + 1, c_red_d)
+        blit_c(cv, hdx, hdy, self.pom_hand, 5)
+
+        # ---- 2. 两条腿（金裤 + 红鞋，交替迈步）----
+        for li in range(2):
+            lx = C_LEG_X[li]
+            ph = C_LEG_PH[li]
+            sw = int(s64(g + ph) * 3.2)
+            lift = s64(g + ph + 1.1)
             if lift < 0.0:
                 lift = 0.0
-            fyo = oy + int(-1.5 - lift)
-            kxo = lx + (sw >> 1)
-            ky_ = oy - 6
-            cv.line(ox + lx * sgn, oy - 11, ox + kxo * sgn, ky_, c_gold_d)
-            cv.line(ox + kxo * sgn, ky_, ox + (lx + sw) * sgn, fyo, c_gold_d)
-            cv.line(ox + lx * sgn + sgn, oy - 11, ox + kxo * sgn + sgn, ky_, c_gold_d)
-            cv.line(ox + kxo * sgn + sgn, ky_, ox + (lx + sw) * sgn + sgn, fyo, c_gold_d)
-            fx_ = ox + (lx + sw) * sgn
-            cv.line(fx_ - sgn, fyo, fx_ + 2 * sgn, fyo, c_red)
-            cv.line(fx_ - sgn, fyo + 1, fx_ + 2 * sgn, fyo + 1, c_red_m)
+            hy_ = oy - 12
+            fy_ = oy - 1 - int(lift * 2.4) - tuckk
+            hx_ = ox + ((lx * xm) >> 5)
+            kx_ = ox + (((lx + 2 + (sw >> 1)) * xm) >> 5)
+            ky_ = (hy_ + fy_) >> 1
+            fx_ = ox + (((lx + sw) * xm) >> 5)
+            cv.line(hx_, hy_, kx_, ky_, c_amber)
+            cv.line(hx_, hy_ + 1, kx_, ky_ + 1, c_amber)
+            cv.line(kx_, ky_, fx_, fy_, c_amber)
+            cv.line(kx_, ky_ + 1, fx_, fy_ + 1, c_amber)
+            sx0 = fx_ - 2 if sgn > 0 else fx_ - 3
+            cv.line(sx0, fy_, (sx0) + (6) - 1, fy_, c_red)
+            cv.line(sx0, fy_ + 1, (sx0) + (6) - 1, fy_ + 1, c_red_m)
 
-        # ---- 后手（摆臂）----
-        sw1 = int(s64(g) * 2.2)
-        sw2 = int(s64(g + 0.3) * 3.4)
-        cv.line(ox - 4 * sgn, oy2 - 22, ox + (-6 + sw1) * sgn, oy2 - 19, c_red_m)
-        cv.line(ox + (-6 + sw1) * sgn, oy2 - 19, ox + (-7 + sw2) * sgn, oy2 - 16, c_red_m)
-
-        # ---- 围巾飘带（先画，压在身后）----
-        wv = int(s64(g * 2.0 + 0.6) * 2.2)
-        cv.line(ox - 5 * sgn, oy2 - 23, ox - 10 * sgn, oy2 - 22 + (wv >> 1), c_gold)
-        cv.line(ox - 10 * sgn, oy2 - 22 + (wv >> 1), ox - 12 * sgn, oy2 - 18 + wv, c_gold)
-
-        # ---- 唐装（暗红底 + 亮边）----
-        for (ry_, rw_) in ((-22, 4), (-20, 5), (-18, 5), (-16, 5), (-14, 5), (-12, 5)):
-            cv.line(ox - rw_, oy2 + ry_, ox + rw_, oy2 + ry_, c_red_d)
-        pl_int(cv, ox, oy2, C_BODY_P if sgn > 0 else C_BODY_N, c_red_d, True)
-        cv.line(ox - 5 * sgn, oy2 - 24, ox + 5 * sgn, oy2 - 24, c_red)
-        cv.line(ox + 1 * sgn, oy2 - 23, ox + 2 * sgn, oy2 - 12, c_gold)
-        cv.line(ox - 6 * sgn, oy2 - 11, ox + 6 * sgn, oy2 - 11, c_gold)
-        bx_ = ox + 2 * sgn
-        for by_ in (20, 17, 14):
-            cv.px(bx_, oy2 - by_, c_gold)
-        # 围巾绕颈
-        cv.line(ox - 5 * sgn, oy2 - 23, ox + 5 * sgn, oy2 - 23, c_gold)
-
-        # ---- 前手（举灯笼）----
-        cv.line(ox + 4 * sgn, oy2 - 22, ox + 8 * sgn, oy2 - 18, c_red)
-        cv.line(ox + 8 * sgn, oy2 - 18, ox + 10 * sgn, oy2 - 17, c_red)
-
-        # ---- 小灯笼（挂在手下方，随步轻摆）----
-        swl = int(s64(g * 1.3 + 3.0) * 1.5)
-        hx_ = ox + 10 * sgn
-        hy_ = oy2 - 17
-        lx_ = hx_ + swl * sgn
-        ly_ = oy2 - 13
-        cv.line(hx_, hy_, lx_, ly_ - 3, c_gold_d)
-        cv.line(lx_ - 2, ly_ - 3, lx_ + 2, ly_ - 3, c_gold)
-        cv.line(lx_ - 2, ly_ - 2, lx_ + 2, ly_ - 2, c_red)
-        cv.line(lx_ - 3, ly_ - 1, lx_ + 3, ly_ - 1, c_red)
-        cv.line(lx_ - 3, ly_, lx_ + 3, ly_, c_red)
-        cv.line(lx_ - 3, ly_ + 1, lx_ + 3, ly_ + 1, c_red)
-        cv.line(lx_ - 2, ly_ + 2, lx_ + 2, ly_ + 2, c_red_d)
-        cv.line(lx_ - 2, ly_ + 3, lx_ + 2, ly_ + 3, c_gold)
-        cv.px(lx_, ly_ + 4, c_red)
-        cv.px(lx_, ly_ + 5, c_red)
-        cv.px(lx_ - 3, ly_ - 4, self.c_amber_d)
-        cv.px(lx_ + 3, ly_ - 4, self.c_amber_d)
-        cv.px(lx_, ly_ - 4, self.c_amber_d)
-        cv.glow(lx_, ly_, c_amber_hi, c_amber)
-
-        # ---- 头（八角圆脸）+ 虎头帽 ----
-        oy3 = oy2 + int(s64(g * 2.0 + 1.2) * 0.7)
-        # 脸底填充（八角形内水平线）+ 轮廓
-        for (ry_, rw_) in ((-33, 3), (-32, 4), (-31, 5), (-30, 5), (-29, 5),
-                           (-28, 5), (-27, 5), (-26, 4), (-25, 3), (-24, 2)):
-            cv.line(ox - rw_, oy3 + ry_, ox + rw_, oy3 + ry_, self.c_face)
-        pl_int(cv, ox, oy3, C_FACE_P if sgn > 0 else C_FACE_N, self.c_face, True)
-        # 眼睛
-        ey_ = oy3 - 29
-        if self.c_blink > 0:
-            cv.line(ox - 3, ey_, ox - 1, ey_, self.c_coal)
-            cv.line(ox + 1, ey_, ox + 3, ey_, self.c_coal)
+        # ---- 3. 唐装上身（亮红底 + 金滚边/盘扣，预渲染精灵整块贴图）----
+        if xm >= 0:
+            cv.blit_key(ox - C_BODY_AX, oy2 - C_BODY_AY, self.cspr_body_r, C_BODY_W, C_BODY_H)
         else:
-            cv.px(ox - 2, ey_, self.c_coal)
-            cv.px(ox - 2, ey_ + 1, self.c_coal)
-            cv.px(ox + 2, ey_, self.c_coal)
-            cv.px(ox + 2, ey_ + 1, self.c_coal)
-        # 腮红 + 嘴
-        cv.px(ox - 4, oy3 - 27, self.c_pink)
-        cv.px(ox + 4, oy3 - 27, self.c_pink)
-        cv.line(ox - 1, oy3 - 25, ox + 1, oy3 - 25, c_red)
-        # 虎头帽
-        pl_int(cv, ox, oy3, C_HAT_P if sgn > 0 else C_HAT_N, c_gold, True)
-        pl_int(cv, ox, oy3, C_EAR1_P if sgn > 0 else C_EAR1_N, c_gold, True)
-        pl_int(cv, ox, oy3, C_EAR2_P if sgn > 0 else C_EAR2_N, c_gold, True)
-        cv.px(ox - 6, oy3 - 36, c_red)
-        cv.px(ox + 6, oy3 - 36, c_red)
-        cv.line(ox - 2, oy3 - 34, ox + 2, oy3 - 34, c_red)
-        cv.line(ox - 1, oy3 - 33, ox + 1, oy3 - 33, c_red)
-        cv.line(ox - 2, oy3 - 32, ox + 2, oy3 - 32, c_red)
-        cv.line(ox - 6, oy3 - 31, ox + 6, oy3 - 31, c_red_m)
+            cv.blit_key(ox - (C_BODY_W - 1 - C_BODY_AX), oy2 - C_BODY_AY, self.cspr_body_l, C_BODY_W, C_BODY_H)
+
+        # ---- 4. 金围巾（绕颈 + 身后飘带）----
+        wv = int(s64(g * 2.0 + 0.6) * 2.4)
+        cv.line(ox + ((-5 * xm) >> 5), oy2 - 28, ox + ((5 * xm) >> 5), oy2 - 28, c_gold)
+        cv.line(ox + ((5 * xm) >> 5), oy2 - 28, ox + ((5 * xm) >> 5), oy2 - 26, c_gold)
+        cv.line(ox + ((-5 * xm) >> 5), oy2 - 27, ox + ((-11 * xm) >> 5), oy2 - 25 + (wv >> 1), c_amber)
+        cv.line(ox + ((-11 * xm) >> 5), oy2 - 25 + (wv >> 1), ox + ((-14 * xm) >> 5), oy2 - 21 + wv, c_amber_hi)
+
+        # ---- 5. 头 + 虎头帽（预渲染精灵：大圆脸+五官+帽耳+王字+白毛帽檐+顶球）----
+        hy = oy2 - 31 + int(s64(g * 2.0 + 1.2) * 0.9)
+        if xm >= 0:
+            spr = self.cspr_head_rb if self.c_blink > 0 else self.cspr_head_r
+            sax = C_HEAD_AX
+        else:
+            spr = self.cspr_head_lb if self.c_blink > 0 else self.cspr_head_l
+            sax = C_HEAD_W - 1 - C_HEAD_AX
+        cv.blit_key(ox - sax, hy - C_HEAD_AY, spr, C_HEAD_W, C_HEAD_H)
+
+        # ---- 7. 前手臂（举灯笼）----
+        fshx = ox + ((4 * xm) >> 5)
+        fshy = oy2 - 25
+        felx = ox + ((8 * xm) >> 5)
+        fely = oy2 - 22
+        fhdx = ox + ((11 * xm) >> 5)
+        fhdy = oy2 - 20
+        cv.line(fshx, fshy, felx, fely, c_red)
+        cv.line(fshx, fshy + 1, felx, fely + 1, c_red)
+        cv.line(felx, fely, fhdx, fhdy, c_red)
+        cv.line(felx, fely + 1, fhdx, fhdy + 1, c_red)
+        cv.px(felx, fely, c_gold)
+        cv.px(felx - sgn, fely + 1, c_gold)
+        blit_c(cv, fhdx, fhdy, self.pom_hand, 5)
+
+        # ---- 8. 小灯笼（低频钟摆 + 步幅轻晃）----
+        swl = int(s64(g * 1.6 + 3.0) * 1.6) + int(s64(self.t * 0.040 + 1.7) * 2.0)
+        lx_ = fhdx + swl
+        ly_ = fhdy + 11
+        top_y = fhdy + 4
+        cv.line(fhdx, fhdy, fhdx + (swl >> 2), top_y, c_gold_d)
+        cv.line(fhdx + (swl >> 2), top_y, lx_, ly_ - 6, c_gold_d)
+        cv.line(lx_ - 3, ly_ - 6, (lx_ - 3) + (7) - 1, ly_ - 6, c_gold)
+        fell(cv, lx_, ly_, 4, 5, c_red)
+        cv.line(lx_ - 2, ly_ - 3, lx_ - 2, (ly_ - 3) + (7) - 1, c_red_d)
+        cv.line(lx_ + 2, ly_ - 3, lx_ + 2, (ly_ - 3) + (7) - 1, c_red_d)
+        cv.line(lx_ - 3, ly_ - 1, lx_ - 3, (ly_ - 1) + (3) - 1, c_red_m)
+        cv.line(lx_ - 3, ly_ + 5, (lx_ - 3) + (7) - 1, ly_ + 5, c_gold)
+        dx2 = int(s64(g * 1.6 + 3.3) * 1.5)
+        cv.line(lx_, ly_ + 6, lx_ + dx2, ly_ + 9, c_gold)
+        cv.px(lx_ + dx2, ly_ + 9, c_red)
+        cv.glow(lx_ - 1, ly_, c_amber_hi, c_amber_d)
 
     # ---------------- 交互 ----------------
     def command(self, cmd):
@@ -1295,7 +1578,7 @@ class Theme:
             self.lion_hop_y = 0.0
             self.lion_tuck = 0.0
             self.hop_cd = 30.0
-            self.child_x = 162.0
+            self.child_x = 198.0
             self.child_dir = 1
             self.child_hop = 0.0
             self.child_hop_y = 0.0

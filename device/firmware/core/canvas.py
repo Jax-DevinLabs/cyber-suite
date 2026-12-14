@@ -271,6 +271,37 @@ class Canvas:
                 x -= 1
                 err -= 2 * x + 1
 
+    def blit_key(self, dx, dy, src, sw, sh, key=0):
+        """把 sw×sh 的 RGB565 小图（如主题在 setup 里预渲染的造型精灵）贴到 (dx,dy)。
+
+        逐行调用 viper 透明 blit（像素 == key 跳过，保留底图）——key 固定用 0（黑=透明）。
+        越界自动裁剪。主题用它把不逐帧变化的复杂造型（狮头/人脸）一次画好、每帧只贴图。
+        """
+        x0 = dx
+        y0 = dy
+        sx0 = 0
+        sy0 = 0
+        if x0 < 0:
+            sx0 = -x0
+            x0 = 0
+        if y0 < 0:
+            sy0 = -y0
+            y0 = 0
+        w2 = sw - sx0
+        if w2 > self.w - x0:
+            w2 = self.w - x0
+        h2 = sh - sy0
+        if h2 > self.h - y0:
+            h2 = self.h - y0
+        if w2 <= 0 or h2 <= 0:
+            return
+        row = self.w * 2
+        srow = sw * 2
+        d0 = y0 * row + x0 * 2
+        s0 = sy0 * srow + sx0 * 2
+        for r in range(h2):
+            _fast_blit_alpha(self.buf, d0 + r * row, src, s0 + r * srow, w2, key)
+
     def disc(self, cx, cy, r, c):
         """实心圆"""
         for dy in range(-r, r + 1):

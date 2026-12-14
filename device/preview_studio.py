@@ -53,7 +53,7 @@ except Exception:
 # ---------------------------------------------------------------- 画布计数
 class CountCanvas(Canvas):
     """统计每帧绘制原语调用次数，用来估板子端耗时（开发时先卡预算）"""
-    KEYS = ("line", "px", "hline", "vline", "circle", "disc", "glow", "tint", "rect")
+    KEYS = ("line", "px", "hline", "vline", "circle", "disc", "glow", "tint", "rect", "blit")
 
     def __init__(self, w, h):
         Canvas.__init__(self, w, h)
@@ -100,10 +100,15 @@ class CountCanvas(Canvas):
         self.cnt["rect"] += 1
         Canvas.rect(self, x, y, w, h, c)
 
+    def blit_key(self, dx, dy, src, sw, sh, key=0):
+        self.cnt["blit"] += 1
+        Canvas.blit_key(self, dx, dy, src, sw, sh, key)
+
 
 # 原语单价（ms，按板子实测基准 bench_board.py 折算）：只用于开发期估算，不是精确值
 UNIT_MS = {"line": 0.06, "px": 0.03, "hline": 0.14, "vline": 0.05,
-           "circle": 0.55, "disc": 1.2, "glow": 0.05, "tint": 0.04, "rect": 0.15}
+           "circle": 0.55, "disc": 1.2, "glow": 0.05, "tint": 0.04, "rect": 0.15,
+           "blit": 0.35}
 SHOW_MS = 12.5          # 整帧 SPI 推屏（80MHz）
 
 
