@@ -18,6 +18,11 @@ from PIL import Image, ImageDraw
 def rgb(r, g, b):
     return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)
 
+def seabed(x):
+    # 与 themes/neon/theme.py 的 seabed 保持一致
+    return int(219.0 + 3.4 * math.sin(x * 0.026) + 1.8 * math.sin(x * 0.061 + 1.1))
+
+
 def quad(p0, p1, p2, n=5):
     pts = []
     for i in range(n + 1):
@@ -69,6 +74,7 @@ for _i in range(21):
     CRAB_BODY.append((round(10.5 * math.cos(_a), 2), round(5.5 * math.sin(_a), 2)))
 CRAB_EYE_STALKS = [((-3.5, -5), (-3.5, -8.5)), ((3.5, -5), (3.5, -8.5))]
 CRAB_EYE_POS = [(-3.5, -9), (3.5, -9)]
+CRAB_SCALE = 0.76          # 小屏上螃蟹要小一点，别压住河床
 # 4 条腿：从甲壳两侧向外下伸（腿尖到 +9，贴住精灵底边不悬空）
 CRAB_LEGS = [((-9, 1), (-11.5, 5), (-14.5, 8.5)), ((-8, 3.5), (-9.5, 7.5), (-10.5, 10.5)),
              ((8, 3.5), (9.5, 7.5), (10.5, 10.5)), ((9, 1), (11.5, 5), (14.5, 8.5))]
@@ -90,16 +96,20 @@ for i in range(10):
 
 # 鳐鱼（头朝右，宽三角翼 + 细长尾；比普通鱼略大）
 RAY_BODY = (
-    quad((14, 0), (11, -6), (3, -12), 4) +        # 头前 → 上翼前缘（宽）
-    quad((3, -12), (-7, -13), (-15, -8), 4) +     # 前缘 → 上翼尖（后掠）
-    [(-15, -8), (-10, -3)] +                      # 翼尖 → 后缘内凹
-    [(-10, -3), (-10, 3)] +                       # 尾根（窄）
-    [(-10, 3), (-15, 8)] +                        # 尾根 → 下翼尖
-    quad((-15, 8), (-7, 13), (3, 12), 4) +        # 下翼尖 → 下翼前缘
-    quad((3, 12), (11, 6), (14, 0), 4)            # → 头
+    quad((16, 0), (12, -6), (6, -11), 4) +        # 头前 → 上翼前缘
+    quad((6, -11), (-6, -17), (-18, -14), 5) +    # 前缘 → 上翼尖（后掠）
+    [(-18, -14), (-12, -5)] +                     # 翼尖 → 后缘内凹
+    [(-12, -5), (-9, 0)] +                        # 尾根
+    [(-9, 0), (-12, 5)] +
+    [(-12, 5), (-18, 14)] +                       # 尾根 → 下翼尖
+    quad((-18, 14), (-6, 17), (6, 11), 5) +       # 下翼尖 → 下翼前缘
+    quad((6, 11), (12, 6), (16, 0), 4)            # → 头
 )
-RAY_TAIL = [(-10, 0), (-14, 0.8), (-18, 1.6), (-22, 2.6), (-26, 3.6)]   # 细长鞭尾
-RAY_EYES = [(9, -4.2), (9, 4.2)]   # 双眼在头部两侧                         # 双眼（左右对称）
+RAY_TAIL = [(-9, 0), (-14, 0.8), (-19, 1.8), (-24, 3.0), (-29, 4.2)]
+RAY_EYES = [(12, -2.4), (12, 2.4)]
+RAY_GILLS = [((8, -4), (4, -6)), ((9, -1), (5, -2)), ((9, 2), (5, 3)), ((8, 5), (4, 7))]
+RAY_BANDS = [quad((-16, -11), (-6, -9), (5, -6), 4),
+             quad((-16, 11), (-6, 9), (5, 6), 4)]
 
 # 海马（完整连续线条；短粗吻 / 圆头带冠 / 细颈 / 粗壮弓背 / 鼓腹 / 紧卷尾，直立）
 SEAHORSE_MAIN = (
@@ -184,37 +194,39 @@ def lines_for(kind, phase):
                        fill=(r, g, b, 255), width=1)
     if kind == "crab":
         # 四条腿走二次曲线（折线有"铁丝感"），左右交替抬起落下；钳口随相位张合
+        cs = CRAB_SCALE
+        sc = lambda pts: [(x * cs, y * cs) for x, y in pts]
         wob = math.sin(phase * math.pi / 6) * 0.8
-        out = [(CRAB_BODY, 1)] + [([a, b], 0) for a, b in CRAB_EYE_STALKS]
+        out = [(sc(CRAB_BODY), 1)] + [(sc([a, b]), 0) for a, b in CRAB_EYE_STALKS]
         for li, (a, b, c) in enumerate(CRAB_LEGS):
             lift = max(0.0, math.sin(phase * math.pi / 3 + li * 1.6)) * 2.2
             side = -1.0 if c[0] < 0 else 1.0
             b2 = (b[0] + side * lift * 0.35, b[1] - lift * 0.5)
             c2 = (c[0] + side * (lift * 0.9 + wob), c[1] - lift * 1.2)
-            out.append((quad(a, b2, c2, 5), 0))
+            out.append((sc(quad(a, b2, c2, 5)), 0))
         claws = [((a[0], a[1]), (b[0], b[1] + wob * 0.5)) for a, b in CRAB_CLAWS]
         jaws = [((a[0], a[1]), (b[0], b[1] + wob * 0.4)) for a, b in CRAB_CLAW_JAWS]
-        return out + [([a, b], 0) for a, b in claws] + [([a, b], 0) for a, b in jaws]
+        return out + [(sc([a, b]), 0) for a, b in claws] + [(sc([a, b]), 0) for a, b in jaws]
     if kind == "star":
         return [(STAR_OUT, 1), (STAR_IN, 1)]
     if kind == "ray":
-        # 鳐鱼：波浪式扇翼——波沿翼展传播（从尾到头），幅度随 |x| 增大
-        # 不是整片上下平移，而是翼面"波浪起伏"（真实鳐鱼/蝠鲼的推进感）
-        ph = phase * math.pi / 2
-        body = []
-        for x, y in RAY_BODY:
-            w = math.sin(ph - x * 0.16) * (abs(x) / 15.0) * 5.2
-            body.append((x, y + w))
+        # 蝠鲼式扇翼：波沿翼展从尾传到头，翼尖幅度最大；加翼带/鳃线增加体积感
+        ph = phase * math.pi / 3
+        wv = lambda x: math.sin(ph - x * 0.16) * (abs(x) / 18.0) * 6.2
+        body = [(x, y + wv(x)) for x, y in RAY_BODY]
         tail = []
         for i, (x, y) in enumerate(RAY_TAIL):
-            tail.append((x, y + math.sin(ph + 1.0 + i * 0.5) * (1.0 + i * 0.7)))
-        # 头鳍（蝠鲼标志：嘴前两个前突的"耳朵"）——让缩略图一眼认出是鳐鱼
-        fin_top = [(11, -4), (14, -7), (17, -6), (15, -3)]
-        fin_bot = [(11, 4), (14, 7), (17, 6), (15, 3)]
-        fw = math.sin(ph) * 0.8
+            tail.append((x, y + math.sin(ph + 1.0 + i * 0.5) * (1.2 + i * 0.8)))
+        # 头鳍（蝠鲼标志：嘴前两个前突的"耳朵"）
+        fin_top = [(12, -3), (16, -6), (18, -5), (15, -2)]
+        fin_bot = [(12, 3), (16, 6), (18, 5), (15, 2)]
+        fw = math.sin(ph) * 1.0
         fin_top = [(x, y + fw) for x, y in fin_top]
         fin_bot = [(x, y - fw) for x, y in fin_bot]
-        return [(body, 1), (tail, 0), (fin_top, 1), (fin_bot, 1)]
+        bands = [[(x, y + wv(x) * 0.9) for x, y in band] for band in RAY_BANDS]
+        gills = [[(x, y + wv(x) * 0.3) for x, y in g] for g in RAY_GILLS]
+        return ([(body, 1), (tail, 0), (fin_top, 1), (fin_bot, 1)] +
+                [(b, 0) for b in bands] + [(g, 0) for g in gills])
     if kind == "seahorse":
         # 相位动作：身体起伏 + 卷尾摆动 + 背鳍波动（6 相位各有明显不同姿态）
         bob = math.sin(phase * math.pi / 2) * 2.2         # 身体上下起伏
@@ -274,20 +286,45 @@ def render_coral(ctype):
     return im.resize((SPR_W, SPR_H), Image.LANCZOS)
 
 
+RAY_ROLL = (0.0, 0.30, 0.72, 1.0, 0.72, 0.30)   # 6 帧：展翼→侧倾→刃身→反向侧倾→展翼
+RAY_BANK = (0.0, 1.0, 1.0, 0.0, -1.0, -1.0)      # 哪一侧翼翻向观众
+
+
+def ray_turn_map(x, y, phase):
+    """按滚转相位把翼面压扁/拉长，做出"侧身翻转"而不是整图镜像"""
+    f = RAY_ROLL[phase]
+    bank = RAY_BANK[phase]
+    # 滚转时一侧翼向观察者翻出（拉长），另一侧收窄；整体向尾压缩
+    up = 1.0 - 0.82 * f if bank >= 0 else 1.0 + 0.18 * f
+    dn = 1.0 + 0.18 * f if bank >= 0 else 1.0 - 0.82 * f
+    ys = up if y < 0 else dn
+    return (x * (1.0 - 0.42 * f), y * ys + bank * f * 1.4)
+
+
+def ray_belly(phase):
+    """翻转中露出的浅色腹面弧线（在 render_sprite 里用亮白补一笔）"""
+    bank = RAY_BANK[phase]
+    if bank == 0 or phase == 0 or phase == 5:
+        return []
+    src = RAY_BANDS[0] if bank > 0 else RAY_BANDS[1]
+    return [ray_turn_map(x, y, phase) for x, y in src]
+
+
 def lines_for_ray_turn(phase):
-    """鳐鱼转身三帧：双翼向尾收拢、尾鞭向转身侧甩出（不靠整图镜像硬翻）"""
-    f = math.sin(math.pi * (phase + 1) / 4.0)      # 0.71 / 1 / 0.71
-    side = -1.0 if phase < 2 else 1.0
-    body = []
-    for x, y in RAY_BODY:
-        body.append((x * (1.0 - 0.25 * f), y * (1.0 - 0.40 * f) + side * f * 1.2))
+    """鳐鱼翻转六帧：翼面侧倾、腹面露出、尾鞭甩动；不是整图硬翻"""
+    f = RAY_ROLL[phase]
+    bank = RAY_BANK[phase]
+    body = [ray_turn_map(x, y, phase) for x, y in RAY_BODY]
     tail = []
     for i, (x, y) in enumerate(RAY_TAIL):
-        tail.append((x * 0.92, y + side * f * (2.0 + i * 0.9)))
-    fin_top = [(11, -4), (14, -7), (17, -6), (15, -3)]
-    fin_bot = [(11, 4), (14, 7), (17, 6), (15, 3)]
-    fold = lambda pts: [(x * (1.0 - 0.3 * f), y * (1.0 - 0.35 * f)) for x, y in pts]
-    return [(body, 1), (tail, 0), (fold(fin_top), 1), (fold(fin_bot), 1)]
+        tail.append((x * (1.0 - 0.3 * f), y + bank * f * (2.0 + i * 1.0)))
+    fins = []
+    for src in ((12, -3), (16, -6), (18, -5), (15, -2)), ((12, 3), (16, 6), (18, 5), (15, 2)):
+        fins.append([ray_turn_map(x, y, phase) for x, y in src])
+    bands = [[ray_turn_map(x, y, phase) for x, y in band] for band in RAY_BANDS]
+    gills = [[ray_turn_map(x, y, phase) for x, y in g] for g in RAY_GILLS]
+    return ([(body, 1), (tail, 0), (fins[0], 1), (fins[1], 1)] +
+            [(b, 0) for b in bands] + [(g, 0) for g in gills])
 
 
 def render_sprite(name, phase, mirror, color, mouth=False, tilt=0.0, turn=False):
@@ -302,6 +339,11 @@ def render_sprite(name, phase, mirror, color, mouth=False, tilt=0.0, turn=False)
         pts = [(CX + x * (mirror if True else 1), CY + y) for x, y in pt_list]
         d.line(pts, fill=dim + (255,), width=3)              # 光晕层（粗暗线）
         d.line(pts, fill=(r, g, b, 255), width=1)            # 亮芯
+    if turn:
+        belly = ray_belly(phase)
+        if belly:
+            pts = [(CX + x * mirror, CY + y) for x, y in belly]
+            d.line(pts, fill=(150, 210, 232, 255), width=1)  # 翻转时露出的腹面
     # 眼（白点）
     if kind == "fish":
         # 大白眼：白色椭圆 + 蓝瞳（网页版原式：eye ellipse 2.6x3 + pupil 1）
@@ -322,13 +364,14 @@ def render_sprite(name, phase, mirror, color, mouth=False, tilt=0.0, turn=False)
                        fill=(r, g, b, 255), width=1)
     if kind == "crab":
         for ex, ey in CRAB_EYE_POS:
-            x = CX + ex * mirror
-            d.ellipse([x - 1.2, CY + ey - 1.2, x + 1.2, CY + ey + 1.2], fill=(r, g, b, 255))
+            x = CX + ex * mirror * CRAB_SCALE
+            yeye = CY + ey * CRAB_SCALE
+            d.ellipse([x - 1.2, yeye - 1.2, x + 1.2, yeye + 1.2], fill=(r, g, b, 255))
     else:
         if kind == "ray":
             for ex, ey in RAY_EYES:
                 x = CX + ex * mirror
-                d.ellipse([x - 1.6, CY + ey - 1.6, x + 1.6, CY + ey + 1.6], fill=(255, 255, 255, 255))
+                d.ellipse([x - 1.0, CY + ey - 1.0, x + 1.0, CY + ey + 1.0], fill=(r, g, b, 255))
         eye_pos = {"seahorse": (2, -13), "star": (1, -1)}
         if kind in eye_pos:
             ex, ey = eye_pos[kind]
@@ -392,7 +435,7 @@ def main():
                         blob += data
             if kind == "ray":
                 for mirror in (1, -1):
-                    for ph in range(3):
+                    for ph in range(6):
                         im = render_sprite(name, ph, mirror, c, turn=True)
                         data, w2, h2, bx2, by2 = to_rgb565_segs(im)
                         index["ray_T_%d_%d" % (mirror, ph)] = (w2, h2, len(blob), bx2, by2)
@@ -435,7 +478,7 @@ def bake_plants_phases(blob, index):
     """水草 3 个摆动相位 → 底部 80 行整帧带（PSRAM 存，低频轮换推屏）"""
     import random
     PIN_W, PIN_H = 240, 240
-    BED = 222
+    BED_Y, BED = 150, 228      # 水草带加高到 78 行，把整条弯曲河床包进去
     phases = []
     N_PH = 12   # 12 相位连续摆动（替代原 3 档跳变，v2 效果）
     for ph in range(N_PH):
@@ -446,8 +489,8 @@ def bake_plants_phases(blob, index):
         ph_ang = ph * (2 * math.pi / N_PH)   # 每档 30°，均匀覆盖完整摆动周期
         for i in range(6):
             px = 15 + (i * 38 + random.randint(0, 14)) % (PIN_W - 30)
-            hh = 18 + random.randint(0, 26)   # 水草高 18-44（海床 222）
-            base = 222   # 平面海床
+            hh = 22 + random.randint(0, 30)   # 水草长一点：22-52
+            base = seabed(px)                 # 水草跟着弯曲河床走
             c = plant_cols[i % 3]
             # v2 draw_kelp 画法：二次振幅（根部不动、顶部摆更宽）+ 连续相位 + 交替叶片
             pts = []
@@ -466,17 +509,26 @@ def bake_plants_phases(blob, index):
                 yy = int(base - s)
                 d.line([(xx + sg * 2, yy), (xx, yy)], fill=c, width=1)
                 d.point((xx + sg * 3, yy - 1), fill=c)
-        # 海床线（无砂砾点：原来的每 3px 暗点会连成一条虚线，已删）
-        prevp = None
+        # 河床：弯曲主线 + 下方一道暗色等高线 + 稀疏沙点（都在水草带里，不会被覆盖）
+        prev = None
         for xx in range(0, PIN_W, 2):
-            yy = 222   # 平面海床线
-            if prevp is not None:
-                d.line([prevp, (xx, yy)], fill=(249, 160, 63), width=1)
-            prevp = (xx, yy)
+            q = (xx, seabed(xx))
+            if prev is not None:
+                d.line([prev, q], fill=(249, 176, 84), width=1)
+            prev = q
+        prev = None
+        for xx in range(0, PIN_W, 3):
+            q = (xx, seabed(xx) + 4)
+            if prev is not None:
+                d.line([prev, q], fill=(112, 62, 46), width=1)
+            prev = q
+        for xx in range(4, PIN_W, 13):
+            sy = seabed(xx) + 2 + (xx // 13 % 3)
+            d.point((xx, sy), fill=(150, 94, 62))
         # 珊瑚不烘进水草带：改由 coral_0/1 精灵在 draw 时 blit（支持动态增删）
         # 贴底生物不烘进相位带：theme.py 动态层已绘制 crab/star/seahorse（避免重复）
-        # 裁底部 57 行（水草带：165~222）
-        band = im.crop((0, 165, PIN_W, BED))
+        # 裁底部 78 行（150~228）
+        band = im.crop((0, BED_Y, PIN_W, BED))
         raw = bytearray()
         pximg = band.load()
         for y in range(band.size[1]):

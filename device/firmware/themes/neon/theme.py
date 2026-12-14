@@ -16,8 +16,8 @@ import sys
 
 W = 240
 H = 240
-BED_Y = 165   # 水草带起点（海床上方的水草区，海床线 222 - 水草带高 57）
-BG_H = 57
+BED_Y = 150   # 水草带起点（含整条弯曲河床；150~228 共 78 行）
+BG_H = 78
 PHASES = 6
 
 try:
@@ -282,8 +282,8 @@ class Fish:
 
     def sprite_key(self):
         if self.motion == 4 and self.turn > 0:
-            ti = int((0.75 - self.turn) / 0.25)
-            if ti > 2: ti = 2
+            ti = int((0.75 - self.turn) / 0.125)
+            if ti > 5: ti = 5
             return "ray_T_%d_%d" % (self.dir, ti)
         if self.mouth > 0.05:
             return "%s_%d_M" % (self.kind, self.dir)   # 抢食张嘴帧
@@ -463,7 +463,7 @@ class Theme:
             if _d and not _d.startswith("/") and ":" not in _d[:3]:
                 _d = "/" + _d
             pf = open(_d + "/plant_phases.bin", "rb")
-            pb = bytearray(12 * 57 * 240 * 2)   # 12 相位连续摆动（v2 水草效果）
+            pb = bytearray(12 * 78 * 240 * 2)   # 12 相位连续摆动 + 78 行河床带
             pf.readinto(pb)
             pf.close()
             self.plant_bands = pb
@@ -566,7 +566,10 @@ class Theme:
                     continue
                 w2, h2, off2, bx2, by2 = info
                 px = int(f.x) - 24 + bx2
-                py = int(f.y) - 22 + by2
+                if f.motion == 2:               # 螃蟹/蜗牛：底边精确贴弯曲河床
+                    py = int(seabed(f.x)) - h2 + 1
+                else:
+                    py = int(f.y) - 22 + by2
                 if px < 0 or py < 0 or px + w2 > W or py + h2 > H:
                     continue
                 frow = w2 * 2
