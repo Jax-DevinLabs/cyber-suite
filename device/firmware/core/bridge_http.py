@@ -177,6 +177,28 @@ def _send_all(c, data):
     return True
 
 
+def _send_all_mv(c, data):
+    """整帧推送用：memoryview 分块发送，避免 data[off:] 每轮复制 115KB"""
+    try:
+        mv = memoryview(data)
+    except Exception:
+        mv = data
+    n = len(mv)
+    off = 0
+    while off < n:
+        end = off + 8192
+        if end > n:
+            end = n
+        try:
+            k = c.send(mv[off:end])
+        except OSError:
+            return False
+        if not k or k < 0:
+            return False
+        off += k
+    return True
+
+
 class HttpBridge(Bridge):
     def __init__(self, cfg=None):
         super().__init__(cfg)
@@ -201,6 +223,8 @@ class HttpBridge(Bridge):
         self.d_err = 0      # 处理中出异常
         self.stat_fn = None        # 主题 state 回调（main 注入）
         self.act_fn = None         # 当前主题的 actions() 回调（拿不到就用 theme.json 的静态列表）
+        self.frame_fn = None       # 当前帧缓冲回调（预览台 /api/frame 拉帧；main 注入）
+        self.fps = 0               # 最近一帧耗时 ms（main 每帧写入，/api/state 带出）
         wc = (cfg or {}).get("wifi") or {}
         ssid = wc.get("ssid", "")
         pwd = wc.get("pass", "")
@@ -331,6 +355,7 @@ class HttpBridge(Bridge):
 
     def _handle(self, c, req):
         """解析一条请求并回包（带回 Content-Length，写全，再关）"""
+        stream = None
         try:
             line = req.split(b"\r\n", 1)[0].decode()
             parts = line.split(" ")
@@ -387,6 +412,16 @@ class HttpBridge(Bridge):
             elif path == "/api/snap":
                 self.push({"t": "snap"})
                 body = _resp(b"application/json", b'{"ok":1}')
+            elif path == "/api/frame":
+                # 预览台拉整帧：直接返回当前帧缓冲（RGB565 大端，240*240*2 字节）
+                fn = getattr(self, "frame_fn", None)
+                if fn is not None:
+                    try:
+                        stream = fn()
+                    except Exception:
+                        stream = None
+                if not stream:
+                    body = HDR_404
             elif path == "/api/diag":
                 body = _resp(b"application/json",
                              ('{"acc":%d,"ok":%d,"empty":%d,"err":%d,"seq":%d,"cur":"%s"}'
@@ -394,7 +429,13 @@ class HttpBridge(Bridge):
                                  self.seq, getattr(self, "cur_theme", ""))).encode())
             else:
                 body = HDR_404
-            _send_all(c, body)
+            if stream:
+                head = (HDR_200 + b'Content-Type: application/octet-stream\r\nContent-Length: ' +
+                        str(len(stream)).encode() + b'\r\n\r\n')
+                _send_all(c, head)
+                _send_all_mv(c, stream)
+            else:
+                _send_all(c, body)
             # 关之前必须把接收缓冲读空：socket 里还有未读数据就 close，
             # 协议栈会发 RST（"远程主机强迫关闭了一个现有的连接"），
             # 浏览器会把已经收到的响应判为中断 → fetch 失败、页面卡在"连接中…"。
@@ -477,6 +518,6 @@ class HttpBridge(Bridge):
                 st.update(d or {})
             except Exception:
                 pass
-        return ('{"count":%d,"coral":%d,"food":%d,"rssi":%d}' %
+        return ('{"count":%d,"coral":%d,"food":%d,"rssi":%d,"fps":%d}' %
                 (st.get("count", 0), st.get("coral", 0),
-                 st.get("food", 0), self.rssi)).encode()
+                 st.get("food", 0), self.rssi, getattr(self, "fps", 0))).encode()

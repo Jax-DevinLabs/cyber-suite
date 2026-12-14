@@ -17,6 +17,7 @@ cyber-suite/                    项目位置：D:\projeck_work\cyber-suite
 │   ├─ releases/vX.Y.Z/         封版快照（备份，可直接回滚覆盖 firmware/）
 │   ├─ backup/                  板子回读备份（换机/救砖用）
 │   ├─ tools/                   烘焙 / 打包脚本
+│   ├─ preview_studio.py        预览台：本地实时渲染 + 连板子看真机画面（STUDIO.bat 双击）
 │   └─ PREVIEW.bat              双击预览（可带主题名：PREVIEW.bat winter）
 ├─ mobile-h5/                   ② 手机端 H5 管理后台（未开始，当前用板载网页）
 ├─ website/                     ③ 官网落地页 / 主题商店（未开始）
@@ -60,6 +61,10 @@ cyber-suite/                    项目位置：D:\projeck_work\cyber-suite
 cd device && PREVIEW.bat              :: 默认烟花
 cd device && PREVIEW.bat winter       :: 指定主题
 
+:: 实时预览台（浏览器里看，可切本地渲染 / 真机画面，带同步按钮）
+cd device && STUDIO.bat               :: 或 python device\preview_studio.py --theme winter
+python device\preview_studio.py --theme fireworks --no-browser --port 8765
+
 :: 给官网出主题 GIF
 python scripts\snapshot_theme.py --theme fireworks --frames 80 --gif out\fireworks.gif
 ```
@@ -75,8 +80,8 @@ python scripts\snapshot_theme.py --theme fireworks --frames 80 --gif out\firewor
 | 管理端（板载网页） | ✅ 主题选择 + 按各主题 actions 动态生成按钮，900ms 轮询（隐藏页停），点击即时反馈；HTTP 响应 ~50ms |
 | 鱼缸主题（neon） | ✅ 40ms/帧，鱼（≤3·异色）/水母（3色）/蝠鲼鳐鱼/海马/螃蟹/海星/珊瑚/水草/气泡/投喂 |
 | 赛博鱼缸（aquarium） | 🟡 第一代移植版 351ms/帧，**hidden 隐藏**（仍在固件作素材来源，管理端不显示） |
-| 春节烟花（fireworks） | ✅ 放射线大烟花+火花+重力下坠+两侧红灯笼（春节符号），52ms/帧 |
-| 冬季圣诞（winter） | ✅ 4层锯齿松树（树干不动、树冠左右摆）+对称彩球灯串/全套雪人/麋鹿雪橇（四腿奔跑）**环绕飞行**；默认零星小雪、摇一摇暴雪；圣诞老人按需召唤/送走（按钮随状态变），59ms/帧 |
+| 春节烟花（fireworks） | ✅ 除夕村口舞狮夜景：牌坊（飞檐瓦楞/牌匾/春联/灯笼/鞭炮串）+村屋暖窗拱门+地面彩屑；夜空 9 种花型轮换（菊花/双色环/垂柳/土星环/心形/五角星/风车/银冠闪烁/二次爆裂）；舞狮穿花布身四腿奔跑点头张嘴、偶尔跃起，身边跟着提灯笼的虎头帽小朋友；静态景预渲染+整数模板零分配，41ms/帧 |
+| 冬季圣诞（winter） | ✅ 圣诞夜小镇：弯月星空远山+尖顶教堂（钟面/彩窗/十字架）+两座雪顶木屋（暖窗/门灯）+松树/雪人/栅栏/路灯/雪地脚印；圣诞老人麋鹿雪橇环绕飞行，默认零星小雪、摇一摇暴雪；圣诞老人按需召唤/送走（按钮随状态变）；静态景预渲染+线段表，44ms/帧（召唤圣诞老人时 53ms/帧） |
 | 万圣节夜（halloween） | ✅ 霓虹线条鬼屋山丘夜景：满月+薄云+鬼屋（窗光闪/烟囱冒烟）+枯树挂南瓜灯+猫头鹰+墓碑+栅栏+前景大南瓜+幽灵+绕月蝙蝠+落叶+低雾；静态景预渲染+每帧叠画动态元素，42ms/帧 |
 | 手机 H5 独立后台 | ⬜ 未开始（当前用板载网页） |
 | 官网 | ⬜ 未开始 |

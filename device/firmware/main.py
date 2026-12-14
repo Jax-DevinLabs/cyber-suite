@@ -114,6 +114,11 @@ def run_theme(cv, disp, bridge, root, tid, saved, fps=FPS):
         bridge.stat_fn = theme.state
     except Exception:
         pass
+    # 预览台拉帧：直接返回正在显示的帧缓冲（自管推屏的主题没有整帧缓冲，给 None）
+    try:
+        bridge.frame_fn = None if getattr(theme, "custom_show", False) else (lambda: cv.buf)
+    except Exception:
+        pass
     # 主题可选的 actions()：管理页按钮跟着主题状态变（如「召唤」↔「送走」）
     try:
         bridge.act_fn = getattr(theme, "actions", None)
@@ -298,6 +303,10 @@ def run_theme(cv, disp, bridge, root, tid, saved, fps=FPS):
 
         # ---- 5. 帧率对齐 ----
         cost = time.ticks_diff(time.ticks_ms(), t0)
+        try:
+            bridge.fps = cost
+        except Exception:
+            pass
         if frame % 30 == 0:
             print("[fps] %dms/frame" % cost)
         if cost < period:
