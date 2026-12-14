@@ -24,7 +24,10 @@ except ImportError:
     _HAS_WIFI = False
 
 
-PAGE = """HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n<!DOCTYPE html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>赛博设备 · 控制台</title><style>
+# 注意：PAGE 只是 HTML 正文，不要再把 HTTP 响应头写进来。
+# 原来这里带着 "HTTP/1.1 200 OK..." 前缀，_resp() 又加了一次头，
+# 浏览器就把第一段头当成正文显示（页面上能看到 "HTTP/1.1 200 OK ..." 一行）。
+PAGE = """<!DOCTYPE html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>赛博设备 · 控制台</title><style>
 body{margin:0;background:#05080f;color:#cfd8e3;font-family:system-ui;text-align:center;padding:20px 12px}
 h1{font-size:19px;color:#5ecfeb;letter-spacing:2px;margin:6px 0 16px}
 .lbl{color:#5a6a7c;font-size:12px;text-align:left;max-width:340px;margin:14px auto 6px;letter-spacing:1px}
@@ -330,16 +333,27 @@ class HttpBridge(Bridge):
         try:
             line = req.split(b"\r\n", 1)[0].decode()
             parts = line.split(" ")
-            path = parts[1] if len(parts) > 1 else "/"
+            uri = parts[1] if len(parts) > 1 else "/"
+            # 先拆 query 再匹配路径。网页里所有请求都带 ?_=时间戳 做缓存穿透，
+            # 原来用 path == "/api/themes" 精确匹配，一带 ? 就落到 404（空 body）
+            # → 页面 fetch 拿不到 JSON → 永远停在"连接中…"。必须按"路径"匹配。
+            if "?" in uri:
+                path, qs = uri.split("?", 1)
+            else:
+                path, qs = uri, ""
+            args = {}
+            if qs:
+                for kv in qs.split("&"):
+                    if "=" in kv:
+                        k, v = kv.split("=", 1)
+                        args[k] = v
             body = b""
             if path == "/":
                 body = _resp(b"text/html; charset=utf-8", _PAGE_B)
             elif path == "/api/themes":
                 body = _resp(b"application/json", self._themes_json())
-            elif path.startswith("/api/theme?"):
-                tid = ""
-                if "id=" in path:
-                    tid = path.split("id=", 1)[1].split("&")[0]
+            elif path == "/api/theme":
+                tid = args.get("id", "")
                 if tid:
                     # 唯一入口：改 cur + 递增 seq（页面用它判定响应新鲜度）
                     self._set_cur(tid)
@@ -350,16 +364,11 @@ class HttpBridge(Bridge):
                                  ('{"ok":1,%s}' % self._ver()).encode())
                 else:
                     body = _resp(b"application/json", b'{"ok":1}')
-            elif path.startswith("/api/cmd"):
-                cmd = {"t": ""}
-                if "?" in path:
-                    for kv in path.split("?", 1)[1].split("&"):
-                        if "=" in kv:
-                            k, v = kv.split("=", 1)
-                            if k == "k":
-                                cmd["t"] = v
-                            else:
-                                cmd[k] = v
+            elif path == "/api/cmd":
+                cmd = {"t": args.get("k", "")}
+                for k in args:
+                    if k != "k":
+                        cmd[k] = args[k]
                 if cmd["t"]:
                     self.push(cmd)
                 body = _resp(b"application/json", b'{"ok":1}')
@@ -368,23 +377,20 @@ class HttpBridge(Bridge):
             elif path == "/api/feed":
                 self.push({"t": "feed"})
                 body = _resp(b"application/json", b'{"ok":1}')
-            elif path.startswith("/api/add"):
-                kind = "fish"
-                if "=" in path:
-                    kind = path.split("=", 1)[1]
-                self.push({"t": "add", "kind": kind})
+            elif path == "/api/add":
+                self.push({"t": "add", "kind": args.get("kind", "fish")})
                 body = _resp(b"application/json", b'{"ok":1}')
             elif path == "/api/reset":
                 self.push({"t": "reset"})
+                body = _resp(b"application/json", b'{"ok":1}')
+            elif path == "/api/snap":
+                self.push({"t": "snap"})
                 body = _resp(b"application/json", b'{"ok":1}')
             elif path == "/api/diag":
                 body = _resp(b"application/json",
                              ('{"acc":%d,"ok":%d,"empty":%d,"err":%d,"seq":%d,"cur":"%s"}'
                               % (self.d_acc, self.d_ok, self.d_empty, self.d_err,
                                  self.seq, getattr(self, "cur_theme", ""))).encode())
-            elif path == "/api/snap":
-                self.push({"t": "snap"})
-                body = _resp(b"application/json", b'{"ok":1}')
             else:
                 body = HDR_404
             _send_all(c, body)
