@@ -30,3 +30,7 @@ docs/refs/github/
 
 # 预览 GIF（网页展示用，板子不读）
 *.gif
+
+# 主题精灵 bin 必须入库：否则从 git 恢复后主题缺精灵数据（需重跑 bake.py 才能用）
+# 单主题约 50-330KB，总量可控
+!device/firmware/themes/*/*.bin

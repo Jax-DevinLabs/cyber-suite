@@ -11,6 +11,8 @@
 import math
 import random
 
+TREE_X, TREE_Y, TREE_W, TREE_H = 6, 86, 112, 140   # 树缓存块（含星/树干/根须）
+
 
 class Theme:
     def __init__(self, api):
@@ -45,6 +47,7 @@ class Theme:
         self.sled_x = cv.w + 40.0
         self.sled_y = 52.0
         self.next_sled = 160
+        self._tc = None          # 树绘制缓存（静态，免每帧重画 200+ 条线）
 
     # ---------------- 逻辑 ----------------
     def update(self, dt):
@@ -93,10 +96,29 @@ class Theme:
             cv.hline(x, y, 2, self.c_snow2)
 
         # 圣诞树（左侧；摇一摇时整体颤抖）
+        # 静态树缓存成块直接 blit（省掉每帧 200+ 条线的 Python→viper 开销）
         wob = 0
         if self.shake > 0:
             wob = int(math.sin(self.t * 26.0) * 2.2)
-        self.tree(cv, 62 + wob, 214, 112)
+        if wob == 0 and self._tc is not None:
+            # 逐行贴回（矩形区域每行有 stride 间隔，不能整块 memcpy）
+            b = cv.buf
+            rowb = TREE_W << 1
+            stride = cv.w << 1
+            for r in range(TREE_H):
+                do = (TREE_Y + r) * stride + (TREE_X << 1)
+                b[do:do + rowb] = self._tc[r * rowb:(r + 1) * rowb]
+        else:
+            self.tree(cv, 62 + wob, 214, 112)
+            if wob == 0:
+                if self._tc is None or len(self._tc) != TREE_W * TREE_H * 2:
+                    self._tc = bytearray(TREE_W * TREE_H * 2)
+                b = cv.buf
+                rowb = TREE_W << 1
+                stride = cv.w << 1
+                for r in range(TREE_H):
+                    so = (TREE_Y + r) * stride + (TREE_X << 1)
+                    self._tc[r * rowb:(r + 1) * rowb] = b[so:so + rowb]
 
         # 雪人（右下）
         self.snowman(cv, 194, 202)
