@@ -104,10 +104,17 @@ class Display:
                 MIRROR = bytearray(self.w * self.h * 2)
             _scatter(MIRROR, x, y, self.w * 2, data, w, h)
 
-    def show(self, buf):
-        # 重设全屏窗口（push_rect 会改窗口，不重设则整帧推进旧的小窗口=花屏）
+    def _set_win(self):
+        """把显存窗口设成整屏。任何一次非整屏写入之后都必须重设，否则整帧数据
+        会被塞进旧的小窗口里 → 就是老板看到的"花屏"（半张图/斜纹）。"""
         self.cmd(0x2A, [0, self.xstart >> 8, 0, (self.xstart + self.w - 1) & 0xFF])
         self.cmd(0x2B, [0, self.ystart >> 8, 0, (self.ystart + self.h - 1) & 0xFF])
+        self._win_ready = True
+
+    def show(self, buf):
+        # 每次都重设全屏窗口（push_rect / show_fast 都会改窗口，
+        # 不重设则整帧推进旧的小窗口 = 花屏）
+        self._set_win()
         self.cs.value(0); self.dc.value(0)
         self.spi.write(bytes([0x2C]))
         self.dc.value(1); self.spi.write(buf)
@@ -124,9 +131,7 @@ class Display:
         """快速整帧推送：全屏窗口只在首帧设一次，之后只发 0x2C + 数据。
         实测比每帧重设窗口(push_rect)省 ~8ms（小包SPI write固定开销大）。"""
         if not self._win_ready:
-            self.cmd(0x2A, [0, self.xstart >> 8, 0, (self.xstart + self.w - 1) & 0xFF])
-            self.cmd(0x2B, [0, self.ystart >> 8, 0, (self.ystart + self.h - 1) & 0xFF])
-            self._win_ready = True
+            self._set_win()
         self.cs.value(0); self.dc.value(0)
         self.spi.write(b'\x2c')
         self.dc.value(1); self.spi.write(buf)

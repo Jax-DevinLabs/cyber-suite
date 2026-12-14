@@ -46,7 +46,10 @@ W, H = 240, 240
 frames = []
 
 
-class _Stop(Exception):
+class _Stop(BaseException):
+    # 必须是 BaseException：固件主循环现在会把主题每帧的 Exception 吞掉
+    # （防止主题崩一帧就被回退默认主题），如果用 Exception 派生，
+    # 抓够帧数时的退出信号会被当成"主题报错"吞掉 → 脚本永远跑不完。
     pass
 
 

@@ -85,6 +85,12 @@ def run_theme(cv, disp, bridge, root, tid, saved, fps=FPS):
     print("[boot] setup start")
     theme.setup(params)
     print("[boot] setup done")
+    # 新主题第一帧必定重新编程显存窗口：切主题时上个主题可能把窗口改成过非整屏，
+    # 整帧数据塞进小窗口就会花屏。这行成本为 0（只置一个标志）。
+    try:
+        disp._win_ready = False
+    except Exception:
+        pass
     try:
         bridge.stat_fn = theme.state
     except Exception:
@@ -94,6 +100,7 @@ def run_theme(cv, disp, bridge, root, tid, saved, fps=FPS):
     last = time.ticks_ms()
     frame = 0
     _snap_pending = [False]   # 抓快照标记（stdin 'P' 触发）
+    _err = [0]                # 本主题累计的每帧异常数（只用于限流打印）
 
     while True:
         t0 = time.ticks_ms()
@@ -103,28 +110,17 @@ def run_theme(cv, disp, bridge, root, tid, saved, fps=FPS):
             dt = 200
 
         # ---- 1. 收指令（非阻塞，主题自己决定怎么响应）----
+        # 切主题只认"最后一条"：连点几下时前面的请求已经过期。原来边遍历边
+        # return，会把队列里后面的指令整条丢掉 → 板子停在前一个主题，网页
+        # 按板子回报的主题高亮，看起来就是"自己乱切 / 又跳回去"。
+        nid = None
         for cmd in bridge.poll():
             t = cmd.get("t")
             if t == "theme":
-                nid = cmd.get("id")
-                if nid and nid != tid:
-                    try:
-                        theme.teardown()
-                    except Exception:
-                        pass
-                    del theme
-                    gc.collect()
-                    # 切换瞬间先推一帧全黑：旧主题（尤其 custom_show 的 neon）的
-                    # 画面/窗口状态残留在屏上，新主题 setup 慢时会看到半旧半新=花屏。
-                    # show() 会重设全屏窗口，顺手把 show_fast 的窗口状态也复位。
-                    try:
-                        cv.clear(0)
-                        disp.show(cv.buf)          # show() 重设全屏窗口
-                        disp._win_ready = False    # 让 show_fast 下次也重设窗口
-                    except Exception:
-                        pass
-                    return nid
-            elif t == "cfg":
+                if cmd.get("id"):
+                    nid = cmd.get("id")         # 覆盖式记录，只有最后一跳算数
+                continue
+            if t == "cfg":
                 changes = cmd.get("p") or {}
                 touched = False
                 for k in changes:
@@ -149,6 +145,24 @@ def run_theme(cv, disp, bridge, root, tid, saved, fps=FPS):
                     theme.command(cmd)
                 except Exception:
                     pass
+
+        if nid and nid != tid:
+            try:
+                theme.teardown()
+            except Exception:
+                pass
+            del theme
+            gc.collect()
+            # 切换瞬间先推一帧全黑：旧主题（尤其 custom_show 的 neon）的
+            # 画面/窗口状态残留在屏上，新主题 setup 慢时会看到半旧半新=花屏。
+            # show() 内部一定重设全屏窗口（并把 _win_ready 置 True），
+            # 保证下一帧不管走 show 还是 show_fast 都是整屏窗口。
+            try:
+                cv.clear(0)
+                disp.show(cv.buf)
+            except Exception:
+                pass
+            return nid
 
         # ---- 1.5 stdin 单字符命令通道（USB 串口 → PC 控制台，规避 REPL 吞 JSON）----
         if frame % 2 == 0:
@@ -182,12 +196,39 @@ def run_theme(cv, disp, bridge, root, tid, saved, fps=FPS):
             except Exception:
                 pass
         # ---- 2. 逻辑推进 ----
-        theme.update(dt)
+        # 主题自己的每帧代码必须被兜住：原来 update/draw 裸奔，主题某一帧抛一次
+        # 异常就会冲出主循环 → 外层 except 回退 DEFAULT_THEME 并写盘 →
+        # 老板看到的就是"切到万圣节，过一会自己变回默认主题"。
+        # 这里改成：这一帧出错就跳过（并限流打印），主题继续跑，绝不自动换主题。
+        try:
+            theme.update(dt)
 
-        # ---- 3. 绘制 ----
-        if not getattr(theme, "custom_show", False):
-            cv.clear()          # 自管推屏的主题（neon）不需要 cv.buf，跳过清屏省时省内存
-        theme.draw(cv)
+            # ---- 3. 绘制 ----
+            if not getattr(theme, "custom_show", False):
+                cv.clear()      # 自管推屏的主题（neon）不需要 cv.buf，跳过清屏省时省内存
+            theme.draw(cv)
+            _err[0] = 0         # 连续错误计数清零（偶发错一帧不算坏）
+        except Exception as e:
+            _err[0] += 1
+            if _err[0] <= 3 or (_err[0] % 300) == 0:
+                print("[theme] frame err", tid, _err[0], repr(e))
+            try:
+                cv.clear(0)     # 出错帧别把半张图推上去
+            except Exception:
+                pass
+            if _err[0] >= 120:
+                # 连错 4 秒以上 = 这个主题真坏了，才允许换走（偶发一两帧不算）
+                print("[theme] give up", tid, _err[0])
+                try:
+                    theme.teardown()
+                except Exception:
+                    pass
+                del theme
+                gc.collect()
+                # 用 raise 而不是 return 默认主题 id：return 会走"正常切主题"分支把
+                # 默认主题写进配置（老板选的主题就永久丢了）。raise 走外层兜底，
+                # 只在内存里退到默认，配置不动。
+                raise
 
         # ---- 4. 刷屏（主题可声明自己推屏）----
         if not getattr(theme, "custom_show", False):
@@ -267,16 +308,22 @@ def main():
         try:
             nxt = run_theme(cv, disp, bridge, root, tid, saved)
         except Exception as e:
-            # 主题启动/运行失败：回退默认主题，绝不让主循环死掉（否则管理端切什么都是死的）
+            # 主题启动失败（setup 抛异常，通常是内存不够）：只在本次运行里退回默认主题，
+            # 绝不写盘——写盘会把老板选的主题永久改成烟花，表现就是"自己变回默认"。
+            # 不写盘的话，重启还会回到他选的那个主题。
             print("[theme] fail", tid, repr(e))
             if tid != DEFAULT_THEME and DEFAULT_THEME in ids:
                 tid = DEFAULT_THEME
-                cfg["theme"] = tid
                 try:
                     bridge.cur_theme = tid
+                    bridge._tc_json = None
                 except Exception:
                     pass
-                CFG.save(force=True, now_ms=time.ticks_ms())
+                try:
+                    cv.clear(0)
+                    disp.show(cv.buf)
+                except Exception:
+                    pass
                 continue
             raise
         if not nxt:

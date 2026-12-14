@@ -2,9 +2,10 @@
 # themes/winter/theme.py —— 冬季主题：飘雪 + 圣诞树 + 雪人 + 圣诞老人雪橇
 #
 # 画法参考 device/out/refs_winter/（AI 生成的霓虹线条参考图）：
-#   圣诞树：4 层锯齿三角（松针边）+ 棕色树干 Y 形根 + 彩球 + 五角星
+#   圣诞树：单一锥形轮廓 + 3 道锯齿枝层 + 棕色树干（带根须）+ 彩球 + 树尖一颗星
 #   雪人：2 雪球 + 红帽白绒球 + 红围巾飘带 + 胡萝卜鼻 + 树枝手 + 煤块纽扣
-#   圣诞老人：麋鹿（鹿角/4 腿）+ 缰绳 + 雪橇滑板车身 + 红帽白胡子 + 袋子
+#   圣诞老人：麋鹿（鹿角/4 腿）在前拉雪橇，沿螺旋轨迹斜着盘旋上升，
+#             左右会冲出屏幕再从另一侧绕回来，升到屏幕上方外侧后从底部重新入场
 #
 # 与其它主题共用同一套 api，互不影响。这就是主题插件机制的意义。
 
@@ -30,6 +31,7 @@ class Theme:
         self.c_tree = cv.rgb(40, 230, 120)
         self.c_tree_d = cv.rgb(10, 60, 34)
         self.c_wood = cv.rgb(150, 96, 46)         # 树干 / 树枝手
+        self.c_wood_hi = cv.rgb(198, 140, 78)     # 树干中间那道亮棕（否则树干糊成一根黑柱）
         self.c_star = cv.rgb(255, 226, 110)
         self.c_ball = [cv.rgb(255, 70, 80), cv.rgb(90, 190, 255), cv.rgb(255, 210, 90)]
         self.c_santa = cv.rgb(255, 255, 255)
@@ -42,11 +44,11 @@ class Theme:
             self.flakes.append([random.uniform(0, cv.w), random.uniform(0, cv.h),
                                 random.uniform(0.2, 0.75), random.uniform(0, 6.28),
                                 random.choice((1, 1, 2))])
-        self.sled_x = cv.w + 40.0
-        self.sled_y = 120.0
-        self.sled_ang = 0.0
-        self.rise = 0.0            # 螺旋上升进度 0(底)→1(顶)
-        self.sled_spd = 0.030
+        self.sled_x = cv.w * 0.5
+        self.sled_y = cv.h + 60.0
+        self.u = 0.0              # 这一趟的进度 0(屏下)→1(屏上)，两端都在屏外
+        self.ang0 = 0.0           # 螺旋起始相位
+        self.sled_spd = 0.0036    # 每帧进度（≈9 秒一趟）
         self.sled_dir = 1
         self.trail = []           # 飞行尾迹 [x, y, life]
         self.sled_on = 0           # 出场倒计时（归零前不画）
@@ -79,36 +81,41 @@ class Theme:
         if n > 120:
             del self.flakes[:n - 120]
 
-        # 圣诞老人：斜着盘旋上升（螺旋轨迹）
-        #   小鹿在前主导 → 雪橇跟在后面；x 绕中心左右摆，y 持续向上（屏幕 y 减小）
-        #   到顶后从底部重新升起，循环往复
+        # 圣诞老人：麋鹿在前拉着雪橇，斜着盘旋（螺旋）上升
+        #   轨迹参数 u：0 = 屏幕下沿外侧，1 = 屏幕上沿外侧（两端都在屏外，
+        #   所以一圈跑完复位时看不见"跳回底部"，另外还会从左右两侧飞出去再回来）
+        #   x = 螺旋（半径随高度收小，像漏斗）+ 一条随高度右移的轴 → 整体是"斜着"的
+        #   幅度取 0.62*屏宽 > 半屏 → 圆心在中间时左右都会越界出屏
         if self.santa_on:
-            sp = self.sled_spd * (1.0 + self.wind * 0.08)
-            prev_x = self.sled_x
-            self.sled_ang += sp * 2.2 * k          # 绕圈相位（加快，螺旋感明显）
-            if self.sled_ang > 6.2832:
-                self.sled_ang -= 6.2832
-            a = self.sled_ang
-            cv_w, cv_h = cv.w, cv.h
-            # x：绕中心左右摆（幅度随上升略收，像漏斗螺旋）
-            self.rise = getattr(self, "rise", 0.0) + 0.85 * k   # 上升进度 0→1
-            if self.rise >= 1.0:
-                self.rise -= 1.0
-                self.trail = []                     # 新一趟清尾迹，避免横穿全屏的长线
-            amp = cv_w * 0.38                       # 全宽摆动，不和树/雪人挤在中间
-            self.sled_x = cv_w * 0.5 + math.cos(a) * amp
-            # y：从底部升到顶部（y 从 h-10 → 34）
-            self.sled_y = (cv_h * 0.62) - self.rise * (cv_h * 0.62 - 34)   # 149→34，避开树根/雪人
-            # 朝向：x 轴向速度 < 0 向左飞（镜像 -1），小鹿始终在行进方向前
-            dx = self.sled_x - prev_x
-            if dx > 0.15:
-                self.sled_dir = 1
-            elif dx < -0.15:
-                self.sled_dir = -1
-            # 尾迹（小鹿前方为尾，跟在雪橇后）
-            self.trail.append([self.sled_x - 26 * self.sled_dir, self.sled_y + 2, 14])
-            if len(self.trail) > 36:
-                del self.trail[:len(self.trail) - 36]
+            w = cv.w
+            h = cv.h
+            spd = self.sled_spd * (1.0 + self.wind * 0.10)
+            self.u += spd * k
+            if self.u >= 1.0:
+                self.u -= 1.0
+                self.trail = []                     # 新的一趟清尾迹，避免跨屏长线
+            u = self.u
+            # y：从下沿外侧升到上沿外侧
+            y0 = h + 46.0
+            y1 = -46.0
+            self.sled_y = y0 - u * (y0 - y1)
+            # x：螺旋 + 轴倾斜
+            theta = self.ang0 + u * 6.2832 * 2.2     # 一趟绕 2.2 圈
+            amp = (w * 0.72) * (1.0 - 0.30 * u)
+            nx = w * 0.5 + (u - 0.5) * 34.0 + math.cos(theta) * amp
+            # 朝向：按 x 轴速度定，只有屏内才更新（屏外那一帧的速度是复位跳变，会抖）
+            if -20.0 < nx < w + 20.0:
+                dx = nx - self.sled_x
+                if dx > 0.4:
+                    self.sled_dir = 1
+                elif dx < -0.4:
+                    self.sled_dir = -1
+            self.sled_x = nx
+            # 尾迹只记屏内的点
+            if -30.0 < nx < w + 30.0 and -10.0 < self.sled_y < h + 10.0:
+                self.trail.append([nx - 26 * self.sled_dir, self.sled_y + 2, 14])
+            if len(self.trail) > 34:
+                del self.trail[:len(self.trail) - 34]
         for tr in self.trail:
             tr[2] -= k
         self.trail[:] = [tr for tr in self.trail if tr[2] > 0]
@@ -125,22 +132,25 @@ class Theme:
         # 圣诞树（左侧；摇一摇时整体颤抖）
         # 注意：不要做"逐行切片缓存 blit"——MicroPython 的 bytearray 切片赋值极慢
         # （140 行约 350ms，实测比实时画 12ms 还慢 30 倍）。实时画树即可。
+        # base_y 从 214 抬到 196：下面要留出 22px 给树干（原来树干被树冠底边压住看不见）
         wob = 0
         if self.shake > 0:
             wob = int(math.sin(self.t * 26.0) * 2.2)
-        self.tree(cv, 62 + wob, 214, 112)
+        self.tree(cv, 62 + wob, 196, 112)
 
         # 雪人（右下）
         self.snowman(cv, 194, 202)
 
-        # 圣诞老人雪橇（绕屏飞行 + 尾迹星尘）
+        # 圣诞老人雪橇（螺旋上升 + 尾迹星尘）
         if self.trail:
             for tr in self.trail:
                 f = tr[2] / 14.0
                 cv.glow(int(tr[0]), int(tr[1]), cv.tint(self.c_star, 0.35 + f * 0.6),
                         cv.tint(self.c_star, 0.18))
-        if self.santa_on:
-            self.santa(cv, int(self.sled_x), int(self.sled_y), self.sled_dir)
+        if self.santa_on and -70 < self.sled_x < cv.w + 70 and -60 < self.sled_y < cv.h + 60:
+            # 传 -sled_dir：santa() 的原型是"鹿在左、朝左飞"，
+            # 向右飞必须镜像，否则小鹿跑到雪橇后面拖着走（老板要"小鹿开头主导"）
+            self.santa(cv, int(self.sled_x), int(self.sled_y), -self.sled_dir)
 
         # 飘雪最后画，盖在上面更像下雪
         for f in self.flakes:
@@ -165,50 +175,80 @@ class Theme:
             cv.line(int(nx), int(ny), int(nx + sp), int(ny + 1.5), c)
             prevx, prevy = nx, ny
 
+    def _zig(self, cv, x0, x1, y, depth, teeth, c):
+        """锯齿横线（针叶边 / 树枝层裙）：左右来回一格深一格浅"""
+        if teeth < 1:
+            return
+        prevx = x0
+        prevy = y
+        for i in range(1, teeth + 1):
+            nx = x0 + (x1 - x0) * i // teeth
+            ny = y + (depth if (i & 1) else 0)
+            cv.line(int(prevx), int(prevy), int(nx), int(ny), c)
+            prevx = nx
+            prevy = ny
+
     def tree(self, cv, cx, base_y, h):
-        """4 层锯齿三角 + 树干 Y 根 + 彩球 + 五角星（按参考图）"""
+        """圣诞树：树干 + 单一锥形轮廓 + 3 道树枝层裙 + 彩球/灯串 + 树尖一颗星
+
+        老板反馈的两处都在这修：
+          · "没有树干" → 树干加宽到 7px、加高到 22px，中间一道亮棕；
+            原来最底层树冠底边画了一条满宽横线正压在树干上方，树干被吃掉了。
+          · "一个梯形星星和树重影" → 原来是 4 个三角从中心轴一层层往外叠，
+            每层底边都是满宽横线，叠起来就是一排"梯形横杠"，而星星只离树尖 7px
+            直接压在顶层上，看着像两颗星。现在改成"一个锥体 + 3 道锯齿层裙"，
+            星星单独抬到树尖上方 14px、中间留空隙，只有一颗。
+        """
+        wood = self.c_wood
+        tw = 7
+        tht = 22
+        ty = base_y + 2
+        # 树干（实心）+ 中间亮棕 + 左右根须
+        cv.rect(cx - tw // 2, ty, tw, tht, wood)
+        cv.vline(cx, ty + 1, tht - 2, self.c_wood_hi)
+        cv.line(cx - 3, ty + tht - 2, cx - 11, ty + tht + 2, wood)
+        cv.line(cx + 3, ty + tht - 2, cx + 11, ty + tht + 2, wood)
+
         g = self.c_tree
-        tiers = 4
-        th = h // tiers
-        for tier in range(tiers):
-            top = base_y - h + tier * th
-            bw = 14 + tier * 13
-            # 左右斜边（锯齿松针）
-            self._saw(cv, cx, top, cx - bw, top + th, g, 6)
-            self._saw(cv, cx, top, cx + bw, top + th, g, 6)
-            # 层底横线 + 两侧外扩树枝尖
-            cv.hline(cx - bw, top + th, bw * 2 + 1, g)
-            cv.line(cx - bw, top + th, cx - bw - 3, top + th + 2, g)
-            cv.line(cx + bw, top + th, cx + bw + 3, top + th + 2, g)
+        half = 52
+        top0 = base_y - h
+        # 左右斜边（锯齿松针，针尖朝外）
+        self._saw(cv, cx, top0, cx - half, base_y, g, 14)
+        self._saw(cv, cx, top0, cx + half, base_y, g, 14)
+        # 底部针叶边
+        self._zig(cv, cx - half, cx + half, base_y, 4, 10, g)
+        # 3 道树枝层裙：让"一个三角"有层次，不是光溜溜一片
+        for f in (0.34, 0.56, 0.76):
+            yy = top0 + int(h * f)
+            hh = int(half * f * 1.08)
+            self._zig(cv, cx - hh, cx + hh, yy + 4, 4, 8, g)
 
-        # 树干（棕色，粗一点）+ 向两侧的根须
-        cv.vline(cx - 2, base_y - 2, 10, self.c_wood)
-        cv.vline(cx - 1, base_y - 2, 10, self.c_wood)
-        cv.vline(cx, base_y - 2, 10, self.c_wood)
-        cv.hline(cx - 6, base_y + 7, 13, self.c_wood)
-        cv.line(cx - 6, base_y + 7, cx - 9, base_y + 5, self.c_wood)
-        cv.line(cx + 6, base_y + 7, cx + 9, base_y + 5, self.c_wood)
+        # 彩球：按锥体在这一高度的实际宽度摆在轮廓内侧
+        # （原来用固定坐标，有球飘在树轮廓外，看着像"树里混进了别的东西"）
+        for i, f in enumerate((0.22, 0.40, 0.50, 0.62, 0.72, 0.84)):
+            yy = top0 + int(h * f)
+            ww = int(half * f * 0.52)
+            if ww < 3:
+                continue
+            cv.circle(cx - ww, yy, 2, self.c_ball[i % 3])
+            cv.circle(cx + ww, yy, 2, self.c_ball[(i + 1) % 3])
+            if f > 0.5:
+                cv.circle(cx, yy + 6, 2, self.c_ball[(i + 2) % 3])
+        # 层裙上的小灯串（细碎亮点，让树不空）
+        for f in (0.34, 0.56, 0.76):
+            yy = top0 + int(h * f) + 1
+            hh = int(half * f * 0.86)
+            for k, dx in enumerate(range(-hh, hh + 1, 9)):
+                if dx:
+                    cv.px(cx + dx, yy, self.c_ball[k % 3])
 
-        # 彩球：左右对称挂满（评审要求"树填满挂饰+对称"）
-        spots = ((-20, 30), (20, 30), (-30, 52), (30, 52),
-                 (-40, 74), (40, 74), (-15, 76), (15, 76),
-                 (-26, 96), (26, 96), (0, 108))
-        for i, (dx, dy) in enumerate(spots):
-            cv.circle(cx + dx, base_y - dy, 2, self.c_ball[i % 3])
-        # 层间小灯串（细碎亮点，让树不空）
-        for dy, half in ((42, 26), (64, 36), (86, 44)):
-            for dx in range(-half, half + 1, 8):
-                if dx == 0:
-                    continue
-                cv.px(cx + dx, base_y - dy, self.c_ball[(dx // 8) % 3])
-
-        # 顶部五角星
-        sy = base_y - h - 7
+        # 树尖一颗星（抬到树尖上方 14px，和树留出空隙）
+        sy = top0 - 14
         cv.glow(cx, sy, self.c_star, cv.tint(self.c_star, 0.32))
         pts = []
         for i in range(10):
             a = -math.pi / 2 + i * math.pi / 5
-            r = 7.0 if i % 2 == 0 else 3.0
+            r = 8.0 if (i % 2) == 0 else 3.4
             pts.append((cx + int(math.cos(a) * r), sy + int(math.sin(a) * r)))
         for i in range(10):
             x0, y0 = pts[i]
@@ -308,9 +348,10 @@ class Theme:
         t = cmd.get("t")
         if t == "shake":                 # 摇一摇：树颤抖 + 掉雪
             self.shake = 90
-        elif t == "santa":               # 立刻召唤圣诞老人
-            self.sled_x = self.cv.w + 40.0
-            self.sled_y = random.uniform(44, 68)
+        elif t == "santa":               # 立刻召唤圣诞老人：从屏幕下沿重新起飞
+            self.u = 0.14                # 0 = 屏下外侧，0.14 刚好冒头
+            self.trail = []
+            self.sled_dir = 1
         elif t == "add_snow":
             self.count = min(90, self.count + 10)
             self.setup({"snow": self.count, "wind": self.wind, "santa": self.santa_on})
