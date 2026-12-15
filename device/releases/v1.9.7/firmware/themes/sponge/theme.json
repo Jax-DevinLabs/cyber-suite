@@ -1,0 +1,40 @@
+{
+  "id": "sponge",
+  "name": "海绵宝宝抓水母",
+  "name_en": "Jellyfishing",
+  "ver": "1.0.0",
+  "author": "cyber-suite",
+  "desc": "霓虹线条风格：海绵宝宝举网兜抓水母、派大星在旁，小水母群漂游，花云/海草/沙丘/气泡；点「挥网」捞一只进水母罐。",
+  "tags": [
+    "动画",
+    "海洋",
+    "休闲"
+  ],
+  "params": [
+    {
+      "k": "jelly",
+      "label": "水母数量",
+      "type": "int",
+      "min": 2,
+      "max": 8,
+      "def": 3
+    }
+  ],
+  "actions": [
+    {
+      "k": "swing",
+      "label": "挥网抓水母",
+      "icon": "net"
+    },
+    {
+      "k": "reset",
+      "label": "重置",
+      "style": "danger"
+    }
+  ],
+  "events": [],
+  "preview": {
+    "accent": "#f4d24a",
+    "bg": "#0a2846"
+  }
+}
