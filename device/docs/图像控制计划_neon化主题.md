@@ -97,3 +97,15 @@ CRITICAL: keep each creature's silhouette simple and readable at small size; do 
 - 海绵宝宝 → **APPROVED**，特征全部对齐批准素材
 - 派大星 → **R2 PARTIAL**：体型（宽水滴梯形）、空心轮廓、眼/眉/短裤/粉点已对齐；但 240px 下内部细节仍偏简，判定为部分通过（不是失败状态，可继续 R1 精修）
 - 板子 57ms/帧，verify_web 全过；挥网交互 3 次全中
+
+
+## v2.1 媒介切换：从"代码画线"改为"位图直显"（用户指定方向）
+
+用户指出：固定霓虹线条画法导致出不来图片效果，要求换方式直接用图片生成的效果。
+按专家协议重新编译：DELIVERABLE 从"线条设定图"改为"整屏位图"；OPERATION=RESTYLE→BITMAP_CONVERT；QA 增加 G7=屏幕实显与批准图一致。
+
+- 生成：以用户批准双人组图为 MASTER，ImageGen 生成 1536² 整屏霓虹场景 → QA G1~G6 通过，G5 水印 FAIL → R1 清除水印 → APPROVED（`device/docs/approved/sponge_bitmap_scene.png`）
+- 转换：LANCZOS 缩到 240×240 → RGB565 大端 → `device/firmware/themes/sponge/scene.bin`（115200B）
+- 落地：主题 setup 读 bin，draw 直接 `cv.buf[:] = self.scene` 整帧显示图片，叠加少量动态气泡+水母保留生机
+- 结果：屏幕显示=批准图片本身，角色/发光/细节全部到位；板子帧耗时 57ms→25ms；verify_web 全过
+- 结论：对小屏主题，"图片直接转位图"比"代码线条复刻"在视觉还原上压倒性更优，且更快。此前反复"画不像"的根因就是媒介错配。

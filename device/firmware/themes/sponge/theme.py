@@ -101,6 +101,18 @@ class Theme:
         self.walk_ph = 0.0        # 走路循环相位（随实际移动距离累计）
         self.t = 0.0
         self._build_bg()
+        # 加载已批准的全屏位图（RGB565 240x240），直接 blit 显示图片效果
+        self.scene = None
+        try:
+            _d = __file__.replace("\\", "/").rsplit("/", 1)[0]
+            if _d and not _d.startswith("/") and ":" not in _d[:3]:
+                _d = "/" + _d
+            _f = open(_d + "/scene.bin", "rb")
+            self.scene = bytearray(self.cv.w * self.cv.h * 2)
+            _f.readinto(self.scene)
+            _f.close()
+        except Exception:
+            self.scene = None
 
     def _build_bg(self):
         """纯黑底 + 静态花云/海草/沙丘（霓虹线条一次烘焙）"""
@@ -224,6 +236,16 @@ class Theme:
 
     # ---------------- 绘制 ----------------
     def draw(self, cv):
+        if self.scene is not None:
+            # 直接显示批准图片（位图路径），不再用线条重画角色
+            cv.buf[:] = self.scene
+            # 叠加少量动态元素（气泡 + 一只漂动水母），保留生机
+            for b in self.bubbles:
+                cv.circle(int(b[0]), int(b[1]), int(b[2]), self.c_cyan)
+            jx = 120 + int(s64(self.t * 0.5) * 60)
+            jy = 60 + int(s64(self.t * 0.7) * 12)
+            self._jelly(cv, jx, jy, 5, self.t)
+            return
         cv.buf[:] = self.bg
         for b in self.bubbles:
             cv.circle(int(b[0]), int(b[1]), int(b[2]), self.c_cyan)
