@@ -285,6 +285,13 @@ def run_theme(cv, disp, bridge, root, tid, saved, fps=FPS):
         # ---- 4. 刷屏（主题可声明自己推屏）----
         if not getattr(theme, "custom_show", False):
             disp.show(cv.buf)
+        if frame == 0:
+            # 第一帧完整推完再开背光：避免开机/切主题时把 ST7789 显存里的
+            # 随机数据（雪花）显示出来。display.__init__ 里背光是关的。
+            try:
+                disp.backlight(True)
+            except Exception:
+                pass
         # 快照：本帧 MIRROR 已累积，存档后立即关闭（平时关闭避免泄漏/GC尖峰）
         if _snap_pending[0]:
             try:

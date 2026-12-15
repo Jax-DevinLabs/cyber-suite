@@ -57,7 +57,9 @@ class Display:
         self.cs = Pin(PIN_CS, Pin.OUT, value=1)
         self.dc = Pin(PIN_DC, Pin.OUT, value=0)
         self.rst = Pin(PIN_RST, Pin.OUT, value=1) if PIN_RST >= 0 else None
-        self.bl = Pin(PIN_BL, Pin.OUT, value=1)
+        # 背光先关：ST7789 复位/初始化期间显存是随机的，开着背光就是"开机雪花屏"。
+        # 由 main.py 在第一帧完整推屏后调用 backlight(True) 点亮。
+        self.bl = Pin(PIN_BL, Pin.OUT, value=0)
         self.reset()
         self.init()
 

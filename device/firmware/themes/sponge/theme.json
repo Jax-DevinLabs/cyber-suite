@@ -4,15 +4,37 @@
   "name_en": "Jellyfishing",
   "ver": "1.0.0",
   "author": "cyber-suite",
-  "desc": "比奇堡抓水母：海绵宝宝举网兜、派大星在旁边加油，小水母群在花云下飘；点「挥网」抓一只，抓到的水母游进左上角水母罐；气泡上浮、珊瑚沙地缓弯。",
-  "tags": ["动画", "海洋", "休闲"],
+  "desc": "霓虹线条风格：海绵宝宝举网兜抓水母、派大星在旁，小水母群漂游，花云/海草/沙丘/气泡；点「挥网」捞一只进水母罐。",
+  "tags": [
+    "动画",
+    "海洋",
+    "休闲"
+  ],
   "params": [
-    {"k": "jelly", "label": "水母数量", "type": "int", "min": 2, "max": 8, "def": 4}
+    {
+      "k": "jelly",
+      "label": "水母数量",
+      "type": "int",
+      "min": 2,
+      "max": 8,
+      "def": 3
+    }
   ],
   "actions": [
-    {"k": "swing", "label": "挥网抓水母", "icon": "net"},
-    {"k": "reset", "label": "重置", "style": "danger"}
+    {
+      "k": "swing",
+      "label": "挥网抓水母",
+      "icon": "net"
+    },
+    {
+      "k": "reset",
+      "label": "重置",
+      "style": "danger"
+    }
   ],
   "events": [],
-  "preview": {"accent": "#f4d24a", "bg": "#0a2846"}
+  "preview": {
+    "accent": "#f4d24a",
+    "bg": "#0a2846"
+  }
 }
