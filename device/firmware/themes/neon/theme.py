@@ -319,88 +319,104 @@ class Fish:
         return "%s_%d_%d" % (self.kind, self.dir, ph)
 
 
-# ---- v2.4.1 美工贴片鳐鱼（ray_a/b/c.bin，gen_ray.py 烘焙）----
+# ---- v2.5.2 美工贴片鳐鱼（gen_ray.py 烘焙：3 扇翅 × 5 俯仰 × 镜像 = 30 bin）----
 # 加色叠加：黑=0x0000 天然透明，重叠处变亮，贴合 neon 画风。
-# 任一贴片文件缺失 → RAY_FRAMES 为空 → 鳐鱼整体跳过，不影响其他生物。
-RAY_FRAMES = {}      # "ray_a" -> (w, h, buf)
+# 基础三帧缺失 → RAY_FRAMES 为空 → 鳐鱼整体跳过；俯仰档缺失自动降级平游档。
+RAY_FRAMES = {}      # "ray_a" / "ray_a_u2" / "ray_a_u2_m" ... -> (w, h, buf)
 RAY_W = 0
 RAY_H = 0
 
 
 class Ray:
-    """v2.5.0 鳐鱼：侧视素材水平来回游。
-    美工重出侧视贴片（头朝左，帧名 ray_a/b/c + _m 镜像 6 文件约定不变），
-    旧"全缸自由巡航 + TURN 缓动转向"（正面素材方案）弃用，改为：
-      - 水平来回巡航：x 在 [40, 200] 之间往返，速度 ~28px/s；
-      - y 基线每 4~8s 随机变（±22px 内，限 y∈[42,165]）缓动过渡
-        + 小幅正弦起伏（幅度 ~5px，ω~1.0 各体随机）；
-      - 朝向跟随移动方向：素材默认头朝左 → 朝左游用正向帧、朝右游用 _m
-        镜像帧（draw 里按 self.dir 选 key）；到边直接切镜像，转身瞬间
-        加 0.3s 轻微上浮作"转身姿态"；
-      - 扇翅 FLAP 保持 a→b→c→b，周期 1.2s→0.9s（侧视扇翅要看得见）；
-      - 多条鳐鱼（command "add" kind=ray 最多 3 条）各体基线/相位独立。
-    尺寸从 sizes.json 读（RAY_W/RAY_H），美工更新素材尺寸天然兼容。"""
+    """v2.5.2 鳐鱼：姿态自由化（老板反馈：只会水平游太僵硬，要像鱼一样
+    上下左右自由游）。小鱼的"自然感"由两件事构成，这里原样搬过来：
+      1) 自由巡航路径：随机目标点（采 4 候选取最远，防原地打转）+ 速度向量
+         缓动转向（TURN rad/s）+ 正弦蜿蜒——轨迹是连续弧线，能上能下能斜；
+      2) 姿态跟随速度：素材预烘 5 档俯仰（±8.5°/±17°，头随移动方向抬/压），
+         运行时按速度方向 atan2 选档（同小鱼 tilt 逻辑：tilt=atan2(vy,|vx|*1.5)）。
+         侧视图不做 ±90° 整体旋转（会"躺平"），俯仰限 ±17°，观感自然；
+      - 朝向按水平分量镜像（带 ±4px/s 迟滞防抖）：头朝左正向帧 / 朝右 _m；
+      - 扇翅 a→b→c→b 0.9s；多条鳐鱼（add kind=ray 最多 3 条）各体独立。
+    素材 30 bin 统一画布（RAY_W/RAY_H 从 sizes.json 读），缺档自动降级。"""
     FLAP = ("a", "b", "c", "b")
-    FLAP_T = 0.9        # 扇翅周期 s（四姿态各 0.225s，侧视下扇翅更明显）
-    SPEED = 28.0        # 水平巡航速度 px/s
-    # 水平来回区间：侧视素材宽 ~120（半宽 60），区间按半宽+4 边距收进屏内，
-    # 避免到边时贴片被屏幕边缘切掉一条（素材尺寸再变也按此原则天然适配）
-    X0, X1 = 40, 200     # v2.5.1 素材缩到 70px（半宽 35）后巡航区放宽回全缸
-    Y0, Y1 = 42, 165    # 垂直安全区（避开河床 y>200 与鱼群密集带）
-    TURN_LIFT_T = 0.3   # 到边转身姿态时长 s（轻微上浮）
+    FLAP_T = 0.9        # 扇翅周期 s（四姿态各 0.225s）
+    SPEED = 24.0        # 巡航速度 px/s
+    TURN = 2.6          # 转向速率 rad/s（缓动）
+    X0, X1 = 44, 196    # 画布 80 宽（半宽 40）→ 留 4px 边距
+    Y0, Y1 = 44, 164    # 画布 59 高（半高 29）→ 避开河床(y>200)与鱼群密集带
 
     def __init__(self, x, y):
         self.x = float(x)
         self.y = float(y)
-        self.dir = -1 if x > (self.X0 + self.X1) * 0.5 else 1   # 朝向=即将移动的方向
-        self.by = float(y)                    # 垂直基线（缓变）
-        self.by_t = float(y)                  # 基线目标
-        self.wt = random.uniform(2, 5)        # 距下次换基线的秒数
-        self.om = random.uniform(0.8, 1.2)    # 正弦起伏角频率（各体随机）
-        self.phs = random.uniform(0, 6.28)    # 起伏相位
-        self.ph0 = random.uniform(0, self.FLAP_T)   # 扇翅相位基准
-        self.turn_t = 0.0                     # 转身姿态剩余秒数
+        self.angle = random.uniform(0, 6.28)      # 当前速度方向
+        self.tx = self.x; self.ty = self.y
+        self._pick()
+        self.vx = math.cos(self.angle) * self.SPEED   # 平滑速度分量（选姿态用）
+        self.vy = math.sin(self.angle) * self.SPEED
+        self.dir = -1 if self.vx < 0 else 1
+        self.ph0 = random.uniform(0, self.FLAP_T)     # 扇翅相位基准
+        self.seed = random.uniform(0, 6.28)           # 蜿蜒相位（各鳐错开）
+
+    def _pick(self):
+        # 采 4 个安全区内候选点，取离当前位置最远的 → 换目标时偏向远离
+        best = None; bd = -1.0
+        for _ in range(4):
+            px = random.uniform(self.X0, self.X1)
+            py = random.uniform(self.Y0, self.Y1)
+            d = (px - self.x) * (px - self.x) + (py - self.y) * (py - self.y)
+            if d > bd:
+                bd = d; best = (px, py)
+        self.tx, self.ty = best
 
     def update(self, dt, tm):
-        # ---- y 基线缓变：每 4~8s 随机 ±22px，缓动逼近 ----
-        self.wt -= dt
-        if self.wt <= 0:
-            self.wt = random.uniform(4, 8)
-            self.by_t = max(self.Y0, min(self.Y1, self.by + random.uniform(-22, 22)))
-        self.by += (self.by_t - self.by) * min(1.0, dt * 0.8)
-        # ---- 水平来回巡航：到边切镜像 + 0.3s 上浮转身姿态 ----
-        if self.turn_t > 0:
-            self.turn_t -= dt
-            if self.turn_t <= 0:
-                self.turn_t = 0.0
-        else:
-            nx = self.x + self.dir * self.SPEED * dt
-            if nx <= self.X0:
-                self.x = self.X0
-                self.dir = 1
-                self.turn_t = self.TURN_LIFT_T
-            elif nx >= self.X1:
-                self.x = self.X1
-                self.dir = -1
-                self.turn_t = self.TURN_LIFT_T
-            else:
-                self.x = nx
-        # ---- y = 缓变基线 + 小幅正弦起伏；转身时叠加轻微上浮弧线 ----
-        yy = self.by + math.sin(tm * self.om + self.phs) * 5.0
-        if self.turn_t > 0:
-            u = 1.0 - self.turn_t / self.TURN_LIFT_T
-            yy -= math.sin(u * 3.14159) * 6.0
-        if yy < self.Y0: yy = float(self.Y0)
-        elif yy > self.Y1: yy = float(self.Y1)
-        self.y = yy
+        dx = self.tx - self.x; dy = self.ty - self.y
+        if dx * dx + dy * dy < 64:                # 到达目标（<8px）→ 下一个
+            self._pick()
+            dx = self.tx - self.x; dy = self.ty - self.y
+        want = math.atan2(dy, dx)
+        df = want - self.angle
+        if df > math.pi: df -= 2 * math.pi
+        if df < -math.pi: df += 2 * math.pi
+        self.angle += max(-self.TURN * dt, min(self.TURN * dt, df))
+        # 轻微正弦蜿蜒：只加在瞬时方向上，大方向仍由缓动转向控制
+        a = self.angle + math.sin(tm * 0.9 + self.seed) * 0.25
+        # 速度分量平滑（姿态选择用，防瞬变抖动），再积分位移
+        k = min(1.0, dt * 6.0)
+        self.vx += (math.cos(a) * self.SPEED - self.vx) * k
+        self.vy += (math.sin(a) * self.SPEED - self.vy) * k
+        self.x += self.vx * dt
+        self.y += self.vy * dt
+        # 出界保护：位置钳位在安全区
+        if self.x < self.X0: self.x = self.X0
+        elif self.x > self.X1: self.x = self.X1
+        if self.y < self.Y0: self.y = self.Y0
+        elif self.y > self.Y1: self.y = self.Y1
+        # 朝向迟滞：|vx|>4px/s 才换向，防止竖直游时镜像抖动
+        if self.vx > 4.0:
+            self.dir = 1
+        elif self.vx < -4.0:
+            self.dir = -1
 
     def draw(self, fb):
         if not RAY_FRAMES:
             return
         ph = int((T[0] - self.ph0) / self.FLAP_T * 4) % 4
-        # 素材默认头朝左：朝左游用正向帧，朝右游用 _m 水平镜像帧
-        key = "ray_" + self.FLAP[ph] + ("_m" if self.dir > 0 else "")
-        w, h, buf = RAY_FRAMES[key]
+        # 俯仰档：tilt = atan2(vy, |vx|*1.5)（同小鱼），限 ±0.30 rad（±17°）
+        tilt = math.atan2(self.vy, abs(self.vx) * 1.5 + 0.01)
+        if tilt > 0.30: tilt = 0.30
+        elif tilt < -0.30: tilt = -0.30
+        at = abs(tilt)
+        if at < 0.085:
+            ts = ""            # 平游档
+        else:
+            ts = ("_u" if tilt < 0 else "_d") + ("1" if at < 0.21 else "2")
+        key = "ray_" + self.FLAP[ph] + ts + ("_m" if self.dir > 0 else "")
+        fr = RAY_FRAMES.get(key)
+        if fr is None:         # 缺俯仰档 → 降级平游档
+            fr = RAY_FRAMES.get("ray_" + self.FLAP[ph])
+            if fr is None:
+                return
+        w, h, buf = fr
         px = int(self.x) - w // 2
         py = int(self.y) - h // 2
         sx0 = 0; sy0 = 0
@@ -570,8 +586,8 @@ class Theme:
         for i, k in enumerate(kinds):
             self.fish.append(Fish(k, conf[i][0], conf[i][1], i))
         _FISH_LIST = self.fish
-        # v2.4.0：加载美工鳐鱼贴片（三帧扇鳍 + 水平镜像），并放一条进中上层。
-        # 任一文件缺失 → 跳过鳐鱼，不影响主题其他部分。
+        # v2.5.2：加载美工鳐鱼贴片（3 扇翅 × 5 俯仰 × 镜像 = 30 bin，统一画布），
+        # 基础三帧缺失 → 跳过鳐鱼；俯仰档缺失 → 运行时自动降级平游档。
         global RAY_FRAMES, RAY_W, RAY_H
         self.rays = []
         try:
@@ -582,15 +598,21 @@ class Theme:
             _sz = json.load(open(_d + "/sizes.json"))
             _w, _h = int(_sz["w"]), int(_sz["h"])
             _fr = {}
-            for _k in ("ray_a", "ray_b", "ray_c",
-                       "ray_a_m", "ray_b_m", "ray_c_m"):
-                _b = bytearray(_w * _h * 2)
-                _f = open(_d + "/" + _k + ".bin", "rb")
-                _f.readinto(_b)
-                _f.close()
-                _fr[_k] = (_w, _h, _b)
+            for _b in ("a", "b", "c"):
+                for _s in ("_u2", "_u1", "", "_d1", "_d2"):
+                    for _m in ("", "_m"):
+                        _k = "ray_" + _b + _s + _m
+                        try:
+                            _f = open(_d + "/" + _k + ".bin", "rb")
+                        except OSError:
+                            continue     # 缺档降级，不炸主题
+                        _buf = bytearray(_w * _h * 2)
+                        _f.readinto(_buf)
+                        _f.close()
+                        _fr[_k] = (_w, _h, _buf)
+            if "ray_a" not in _fr or "ray_b" not in _fr or "ray_c" not in _fr:
+                raise OSError            # 基础三帧不齐 → 整体跳过
             RAY_FRAMES = _fr; RAY_W = _w; RAY_H = _h
-            # v2.5.0：侧视素材水平来回巡航（头朝左正向帧/_m 镜像帧）
             self.rays.append(Ray(random.uniform(90, 160), random.uniform(70, 120)))
         except Exception:
             self.rays = []

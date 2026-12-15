@@ -35,6 +35,17 @@ TH = 40         # 非黑像素阈值（比 gen_winter.py 的 28 略高：滤掉 
 PAD = 8         # 统一裁切框外边距
 TARGET_W = 70   # 目标体宽 px（v2.5.1 老板反馈：120 太大，缩到比小鱼(48x44画布)略大）
 
+# v2.5.2 姿态自由化：预烘 5 档俯仰（头随移动方向抬/压），运行时按速度方向选档
+# 正角度 = 头抬高（基准帧头朝左，PIL rotate 正角 = 逆时针 = 左侧抬起）
+# 统一 pad 到同一画布，保证 30 个 bin 同一 (w,h)
+TILTS = (
+    ("_u2", 17.0),   # 头抬 17°（陡升）
+    ("_u1", 8.5),    # 头抬 8.5°（缓升）
+    ("",    0.0),    # 平游
+    ("_d1", -8.5),   # 头压 8.5°（缓降）
+    ("_d2", -17.0),  # 头压 17°（陡降）
+)
+
 
 def bbox_img(im):
     px = im.load()
@@ -101,26 +112,47 @@ def main():
             min(imgs[frames[0]].height, uy1))
     print("统一裁切框 =", crop, "尺寸", (crop[2] - crop[0], crop[3] - crop[1]))
 
-    # ---- 2) 同一裁切框 + 同一缩放系数 → 体宽 120px ----
+    # ---- 2) 统一裁切 + 缩放 → 体宽 TARGET_W ----
     cw = crop[2] - crop[0]
     ch = crop[3] - crop[1]
     tw = TARGET_W
     th = max(1, round(ch * tw / cw))
     print("统一缩放 %dx%d -> %dx%d (系数 %.4f)" % (cw, ch, tw, th, tw / cw))
 
-    sizes = {"w": tw, "h": th}
+    # ---- 3) 每帧 × 5 档俯仰旋转，pad 到统一画布（30 bin 同一 (w,h)）----
+    flats = []
     for name in frames:
-        im = imgs[name].crop(crop)
-        im = im.resize((tw, th), Image.LANCZOS)
-        for suffix, img in (("", im), ("_m", im.transpose(Image.FLIP_LEFT_RIGHT))):
-            raw = to565(img)
-            fn = os.path.join(OUT, out_names[name] + suffix + ".bin")
+        im = imgs[name].crop(crop).resize((tw, th), Image.LANCZOS)
+        flats.append((name, im))
+    rots = []   # (name, suffix, rotated_im)
+    for name, im in flats:
+        for suf, ang in TILTS:
+            if ang:
+                r = im.rotate(ang, resample=Image.BICUBIC, expand=True,
+                              fillcolor=(0, 0, 0))
+            else:
+                r = im
+            rots.append((name, suf, r))
+    pw = max(r.width for _, _, r in rots)
+    ph = max(r.height for _, _, r in rots)
+    print("统一画布 %dx%d（容纳最大俯仰外接框）" % (pw, ph))
+
+    sizes = {"w": pw, "h": ph}
+    for name, suf, r in rots:
+        canvas = Image.new("RGB", (pw, ph), (0, 0, 0))
+        canvas.paste(r, ((pw - r.width) // 2, (ph - r.height) // 2))
+        base = out_names[name]
+        for mir, tag in ((False, ""), (True, "_m")):
+            im2 = canvas.transpose(Image.FLIP_LEFT_RIGHT) if mir else canvas
+            raw = to565(im2)
+            fn = os.path.join(OUT, "%s%s%s.bin" % (base, suf, tag))
             with open(fn, "wb") as f:
                 f.write(raw)
-            print("  -> %s.bin  %dx%d  %d bytes" % (out_names[name] + suffix, tw, th, len(raw)))
+            print("  -> %s%s%s.bin  %dx%d  %d bytes"
+                  % (base, suf, tag, pw, ph, len(raw)))
     with open(os.path.join(OUT, "sizes.json"), "w") as f:
         json.dump(sizes, f)
-    print("sizes.json:", sizes)
+    print("sizes.json:", sizes, "共 %d bin" % (len(rots) * 2))
 
 
 if __name__ == "__main__":
