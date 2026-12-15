@@ -1,6 +1,13 @@
 # -*- coding: utf-8 -*-
 # themes/fireworks/theme.py —— 春节烟花：除夕村口舞狮
 #
+# v2.3.1 背景换新 + 舞狮重校站位（老板反馈：建筑当陪衬、聚焦烟花和舞狮）：
+#   背景：bg.bin 重烘焙自 bg_cny_v2.png——牌坊/侧屋缩到六成贴左右角落，
+#         地面霓虹地线 y≈210，中部大空地，上 57% 天空纯净留给烟花
+#   站位：LION_FEET_Y 226→215（地线略前）、LION_ACT_X 105→134（中部空地中心），
+#         狮头顶 y≈119，烟花爆点上限收到 y≤106 仍在其上
+#   烟花：爆点横向拉满全宽（x30~212）填充更大天空，9 种绽放逻辑不变
+#
 # v2.3.0 升级为「美工位图背景 + 舞狮贴片三帧表演动画」：
 #   背景：bg.bin（240×240 RGB565，牌坊灯笼串+中式侧屋+地面空地，setup 一次读入）
 #   舞狮：lion_a/b/c.bin 三帧贴片（站姿/迈步/作揖下蹲，统一缩放脚底对齐）
@@ -33,9 +40,13 @@ TWO_PI = 6.28318
 SIN64 = [math.sin(TWO_PI * i / 64.0) for i in range(64)]
 HORIZON = 206
 
-# ---- v2.3.0 舞狮贴片表演参数 ----
-LION_FEET_Y = 226     # 脚底基线：地面亮线实测 y≈150，舞狮站前景空地（建筑基座 y≈176 之前）
-LION_ACT_X = 105.0    # 表演位（地面空地中部，贴片宽 111 → 占 x 50~160）
+# ---- v2.3.1 舞狮贴片表演参数（新背景 bg_cny_v2：建筑缩到六成贴角）----
+# 新背景实测（240 缩放）：地面霓虹地线 y≈210-211，建筑基座左 x26-85 / 右 x181-221
+# （基座底 y≈219），中部 x88-180 是空地，建筑最高点 y≈137，内容下沿 y≈219。
+LION_FEET_Y = 215     # 脚底基线：地线 y≈210 略前 4-5px，站在空地前景（狮头顶 y≈119，
+                      # 低于烟花爆点上限 y≤106；比建筑基座 y≈215-218 略靠前，不顶楼）
+LION_ACT_X = 134.0    # 表演位（中部空地中心 x≈134，贴片宽 111 → 占 x 78~190，
+                      # 左右只轻搭牌坊/侧屋基座边缘，狮子在前景属自然遮挡）
 LION_HOME_X = 252.0   # 进场起点（画面右侧外）
 LION_GONE_X = 262.0   # 走出判定（完全离屏再切回进场）
 LION_WALK_SPD = 62.0  # 走位速度 px/s（145px 走位 ≈ 2.3s，全场周期约 9.4s）
@@ -573,14 +584,15 @@ class Theme:
 
     # ---------------- 烟花生成 ----------------
     def _launch(self, kind=None):
+        # v2.3.1：新背景天空占 57%，爆点拉满全宽、上限收到 y≤106（狮头顶 y≈119 之上）
         if random.random() < 0.42:
-            x = random.randint(154, 200)
+            x = random.randint(140, 212)
             y = 148.0
-            ty = float(random.randint(44, 110))
+            ty = float(random.randint(36, 106))
         else:
-            x = random.randint(108, 150)
+            x = random.randint(30, 128)
             y = 234.0
-            ty = float(random.randint(40, 104))
+            ty = float(random.randint(32, 100))
         if kind is None:
             kind = self.next_kind
             self.next_kind = (self.next_kind + 1) % 9
@@ -1027,7 +1039,7 @@ class Theme:
             cv.line(fx - 3, fy - 3, fx + 3, fy + 3, pal[1])
             cv.line(fx - 3, fy + 3, fx + 3, fy - 3, pal[1])
             cv.glow(fx, fy, self.c_core, pal[0])
-        # 烟花粒子（爆点上限 y≤110，狮头顶 y≈130 之上；垂落的火星被狮子贴片遮住）
+        # 烟花粒子（爆点上限 y≤106，狮头顶 y≈119 之上；垂落的火星被狮子贴片遮住）
         lastg = 0
         lpx = 0
         lpy = 0

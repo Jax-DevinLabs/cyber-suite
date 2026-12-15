@@ -66,6 +66,7 @@ except ImportError:
 _SPR = None
 try:
     from neon_index import SPRITES, SPR_SIZE
+
     def _load_sprites():
         global _SPR
         if _SPR is None:
@@ -299,6 +300,61 @@ class Fish:
         return "%s_%d_%d" % (self.kind, self.dir, ph)
 
 
+# ---- v2.4.0 美工贴片鳐鱼（ray_a/b/c.bin + 镜像 _m，gen_ray.py 烘焙）----
+# 加色叠加：黑=0x0000 天然透明，重叠处变亮，贴合 neon 画风。
+# 任一贴片文件缺失 → RAY_FRAMES 为空 → 鳐鱼整体跳过，不影响其他生物。
+RAY_FRAMES = {}      # "ray_a" -> (w, h, buf)；"_m" 后缀为水平镜像（掉头换向用）
+RAY_W = 0
+RAY_H = 0
+
+
+class Ray:
+    """鳐鱼：中上层（y≈60±正弦起伏8）自右向左横穿，22px/s。
+    扇鳍相位 a→b→c→b（周期 1.2s，与游速匹配）。
+    出左边界后从右侧重进，掉头用镜像帧（不用旧版侧倾翻转，保持简洁），
+    掉头瞬间扇鳍相位重置（不换相），避免掉头时姿态跳变。"""
+    FLAP = ("a", "b", "c", "b")
+    FLAP_T = 1.2        # 扇鳍周期 s（四姿态各 0.3s）
+    SPEED = 22.0        # 横穿速度 px/s
+
+    def __init__(self, x, base_y=60.0, mirror=False):
+        self.x = float(x)
+        self.base_y = float(base_y)   # 起伏中线（conf 生物在 45~80 带内错开）
+        self.y = base_y
+        self.mirror = mirror          # False=正向帧 / True=镜像帧（换向后的朝向）
+        self.ph0 = random.uniform(0, self.FLAP_T)   # 扇鳍相位基准
+        self.seed = random.uniform(0, 6.28)         # 起伏相位（各鳐错开）
+
+    def update(self, dt, tm):
+        self.x -= self.SPEED * dt
+        self.y = self.base_y + math.sin(tm * 0.8 + self.seed) * 8.0
+        if self.x < -RAY_W:                       # 完全出左边界
+            self.x = W + RAY_W // 2 + 24          # 从右侧重进
+            self.mirror = not self.mirror         # 掉头：换用镜像帧
+            self.ph0 = tm                         # 掉头瞬间不换相
+
+    def draw(self, fb):
+        if not RAY_FRAMES:
+            return
+        ph = int((T[0] - self.ph0) / self.FLAP_T * 4) % 4
+        w, h, buf = RAY_FRAMES["ray_" + self.FLAP[ph] + ("_m" if self.mirror else "")]
+        px = int(self.x) - w // 2
+        py = int(self.y) - h // 2
+        sx0 = 0; sy0 = 0
+        if px < 0: sx0 = -px; px = 0
+        if py < 0: sy0 = -py; py = 0
+        w2 = min(w - sx0, W - px)
+        h2 = min(h - sy0, H - py)
+        if w2 <= 0 or h2 <= 0:
+            return
+        row = W * 2
+        drow0 = py * row + px * 2
+        srow0 = sy0 * w * 2 + sx0 * 2
+        frow = w * 2
+        for r in range(h2):
+            _fast_blit_add(fb, drow0 + r * row, buf, srow0 + r * frow, w2)
+
+
 def _bubble_patch(cv, x, y):
     """6x6 区域：cv.buf 上已画好的气泡（气泡区在纯黑带，背景即黑）"""
     x -= 2; y -= 2
@@ -451,6 +507,31 @@ class Theme:
         for i, k in enumerate(kinds):
             self.fish.append(Fish(k, conf[i][0], conf[i][1], i))
         _FISH_LIST = self.fish
+        # v2.4.0：加载美工鳐鱼贴片（三帧扇鳍 + 水平镜像），并放一条进中上层。
+        # 任一文件缺失 → 跳过鳐鱼，不影响主题其他部分。
+        global RAY_FRAMES, RAY_W, RAY_H
+        self.rays = []
+        try:
+            _d = __file__.replace("\\", "/").rsplit("/", 1)[0]
+            if _d and not _d.startswith("/") and ":" not in _d[:3]:
+                _d = "/" + _d
+            import json
+            _sz = json.load(open(_d + "/sizes.json"))
+            _w, _h = int(_sz["w"]), int(_sz["h"])
+            _fr = {}
+            for _k in ("ray_a", "ray_b", "ray_c",
+                       "ray_a_m", "ray_b_m", "ray_c_m"):
+                _b = bytearray(_w * _h * 2)
+                _f = open(_d + "/" + _k + ".bin", "rb")
+                _f.readinto(_b)
+                _f.close()
+                _fr[_k] = (_w, _h, _b)
+            RAY_FRAMES = _fr; RAY_W = _w; RAY_H = _h
+            # 从右屏外游入（自右向左横穿设定），避开 (70,52)/(168,60) 的初始鱼群
+            self.rays.append(Ray(W + 30, 60.0))
+        except Exception:
+            self.rays = []
+            RAY_FRAMES = {}
         FOODS.clear()
         BUBBLES.clear()
         self.spr = _SPR
@@ -514,6 +595,8 @@ class Theme:
         self.phase = T[0]
         for f in self.fish:
             f.update(dt)
+        for r in self.rays:
+            r.update(dt, T[0])
         alive = []
         for fd in FOODS:
             fd[1] += 3.0 * dt * 8     # 下落约 0.79px/帧 ≈ 9 秒落底（原 0.074px/帧要 100 秒，会堆积压制帧率）
@@ -577,6 +660,9 @@ class Theme:
                     d = (py + r) * row + px * 2
                     ss = off2 + r * frow
                     _fast_blit_add(fb, d, mv, ss, w2)
+        # 鳐鱼贴片（加色叠加，中上层 y 45~80，画在鱼之后不挡河床生物）
+        for r in self.rays:
+            r.draw(fb)
         # 气泡 / 食物画到 fb（整帧重建，无需记录旧位置）
         for b in BUBBLES:
             bx = int(b[0]); by = int(b[1])
@@ -637,7 +723,14 @@ class Theme:
                 if not avail:
                     return
                 kind = "jelly_%d" % random.choice(avail)
-            elif kind not in ("crab", "star", "seahorse", "snail", "ray"):
+            elif kind == "ray":
+                # v2.4.0：鳐鱼改用美工贴片（Ray 类），不再走旧矢量精灵图集
+                if len(self.rays) >= 3:
+                    return
+                self.rays.append(Ray(random.uniform(40, W - 40),
+                                     random.uniform(48, 72)))
+                return
+            elif kind not in ("crab", "star", "seahorse", "snail"):
                 return
             if len(self.fish) >= 16:
                 return
@@ -653,9 +746,14 @@ class Theme:
             for i, k in enumerate(kinds):
                 self.fish.append(Fish(k, conf[i][0], conf[i][1], i))
             _FISH_LIST = self.fish
+            # 鳐鱼回到初始一条（从右屏外游入，与 setup 一致）
+            self.rays = []
+            if RAY_FRAMES:
+                self.rays.append(Ray(W + 30, 60.0))
             self.old = {}
             FOODS.clear()
             BUBBLES.clear()
 
     def state(self):
-        return {"count": len(self.fish), "coral": len(self.corals), "food": len(FOODS)}
+        return {"count": len(self.fish), "coral": len(self.corals),
+                "food": len(FOODS), "ray": len(self.rays)}

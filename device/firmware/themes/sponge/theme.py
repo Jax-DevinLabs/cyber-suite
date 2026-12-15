@@ -1,6 +1,9 @@
 # -*- coding: utf-8 -*-
 # themes/sponge/theme.py —— 霓虹线条版「海绵宝宝抓水母」
 #
+# v2.3.0：比奇堡新背景（菠萝屋+花云+珊瑚海葵）+ 派大星迈步巡逻
+# （x∈[18,66] 来回走动，迈步两帧交替，朝右走用 _m 镜像）；
+# 迈步贴片缺失自动回退呼吸两帧固定站位，不让主题崩。
 # 参考经典抓水母画面：黄色方海绵举网兜、粉色五角海星派大星、小水母群、
 # 五瓣花云/海草/沙丘/气泡。线条一律"暗辉光 + 亮芯"两遍画（霓虹风格）。
 # 静态景 setup 预烘焙；每帧只画动态角色/水母/气泡。
@@ -99,6 +102,9 @@ class Theme:
         self.sb_x = 84.0          # 海绵宝宝在沙地上的位置（左右来回走）
         self.sb_dir = 1           # 朝向：1 朝右 / -1 朝左
         self.walk_ph = 0.0        # 走路循环相位（随实际移动距离累计）
+        self.pt_x = 42.0          # 派大星巡逻位置（v2.3.0：18~66 来回）
+        self.pt_dir = -1          # 派大星朝向：素材腿相位朝左，初始朝左
+        self.pt_walk_ph = 0.0     # 派大星迈步相位
         self.t = 0.0
         self._build_bg()
         # v2.2.0：加载背景位图 + 角色贴片（RGB565，纯黑底=键色透明）
@@ -125,8 +131,21 @@ class Theme:
                 _f.readinto(_b)
                 _f.close()
                 self.spr[_k] = (_w, _h, _b)
+            # v2.3.0：派大星迈步贴片为可选——缺失时回退呼吸两帧固定站位
+            self.ptw = {}
+            try:
+                for _k in ("ptw_a", "ptw_a_m", "ptw_b", "ptw_b_m"):
+                    _w, _h = _sz[_k]
+                    _b = bytearray(_w * _h * 2)
+                    _f = open(_d + "/" + _k + ".bin", "rb")
+                    _f.readinto(_b)
+                    _f.close()
+                    self.ptw[_k] = (_w, _h, _b)
+            except Exception:
+                self.ptw = {}
         except Exception:
             self.spr = {}   # 贴片不齐 → 只用 scene 直显（v2.1.0 行为）
+            self.ptw = {}
             if self.scene is None:
                 self.scene = None
 
@@ -192,6 +211,21 @@ class Theme:
                     break
         if self.swing > 0:
             self.swing -= ds
+        # ---- 派大星左右巡逻（v2.3.0）：速度约海绵宝宝 0.4 倍，基本区域 18~66，
+        # 与海绵宝宝巡逻区（96~150）不重叠；海绵宝宝逼近时立即回头让位
+        # （保持间距 ≥62，离线 4000 帧模拟零穿模），远离后恢复 66 上界 ----
+        if self.sb_x - self.pt_x < 62.0:
+            self.pt_x = min(self.sb_x - 62.0, 66.0)
+            self.pt_dir = -1
+        moved = self.pt_dir * 0.38 * k
+        self.pt_x += moved
+        self.pt_walk_ph += abs(moved) * 0.5
+        if self.pt_x < 18:
+            self.pt_x = 18.0
+            self.pt_dir = 1
+        elif self.pt_x > 66:
+            self.pt_x = 66.0
+            self.pt_dir = -1
         rs = []
         for cd in self.respawn:
             cd -= ds
@@ -251,6 +285,7 @@ class Theme:
         self.bg = None
         self.scene = None
         self.spr = {}          # 释放 ~70KB 贴片 + 115KB 背景
+        self.ptw = {}          # 释放 ~45KB 派大星迈步贴片
 
     # ---------------- 绘制 ----------------
     def draw(self, cv):
@@ -312,7 +347,16 @@ class Theme:
                 self.respawn.append(4.0)
 
     def _patrick_sprite(self, cv):
-        """派大星贴片：呼吸两帧 ~600ms 交替，站位 x≈40，脚底贴海床"""
+        """派大星贴片 v2.3.0：迈步两帧交替巡逻 x∈[18,66]，脚底贴海床 y≈214。
+        素材腿相位朝左 → 朝左走用正向帧、朝右走用 _m 镜像，换向即切镜像；
+        迈步贴片缺失 → 回退呼吸两帧固定站位 x≈40（v2.2.1 行为）"""
+        if self.ptw:
+            k = "ptw_a" if (int(self.pt_walk_ph * 0.5) & 1) == 0 else "ptw_b"
+            if self.pt_dir > 0:
+                k += "_m"
+            w, h, buf = self.ptw[k]
+            cv.blit_key(int(self.pt_x) - w // 2, 214 - h, buf, w, h)
+            return
         k = "pt_a" if (int(self.t / 0.6) & 1) == 0 else "pt_b"
         w, h, buf = self.spr[k]
         cv.blit_key(40 - w // 2, 214 - h, buf, w, h)

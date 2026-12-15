@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
-"""gen_cny.py —— 春节烟花主题 v2.3.0 素材生成（一次性脚本）
+"""gen_cny.py —— 春节烟花主题 v2.3.1 素材生成（一次性脚本）
 
 输入（device/docs/ref/sprites_cny/，1024×1024 纯黑底 PNG）：
-  bg_cny.png    无角色背景：左牌坊+灯笼串、右中式侧屋、远山影、中部偏下地面空地
-                （实测 240 缩放后：地面亮线 y≈147-151，建筑基座到 y≈176，
-                  其下全黑=前景空地；右下角 y≥222/x≥204 有烙进图的水印，烘焙时抹黑）
+  bg_cny_v2.png 无角色背景 v2（老板反馈：建筑缩小当陪衬、聚焦烟花+舞狮）：
+                牌坊/侧屋缩到六成贴左右角落，中部大空地，地面霓虹地线
+                （实测 240 缩放后：地线 y≈209，内容 bbox 下沿 y≈223，
+                  上 57% 天空纯净留给烟花；水印区已盖黑，烘焙时再兜底抹一遍）
   lion_a.png    舞狮站姿预备   bbox(68,103,961,877)   高 774
   lion_b.png    迈步           bbox(68,103,961,876)   高 773
   lion_c.png    作揖/下蹲      bbox(62,176,961,876)   高 700
@@ -74,12 +75,12 @@ def main():
     os.makedirs(OUT, exist_ok=True)
     sizes = {}
 
-    # ---- 背景：240×240，抹掉右下角水印 ----
-    bg = Image.open(os.path.join(SPR, "bg_cny.png")).convert("RGB")
+    # ---- 背景：240×240，水印兜底抹黑（新图水印区 (840,945)-(1024,1024)，已盖黑再兜底）----
+    bg = Image.open(os.path.join(SPR, "bg_cny_v2.png")).convert("RGB")
     bg = bg.resize((240, 240), Image.LANCZOS)
     px = bg.load()
-    for y in range(216, 240):          # 水印实测 y 226-237 / x 212-236，多留余量
-        for x in range(200, 240):
+    for y in range(220, 240):          # 水印缩放后 x≥196 / y≥221，多留余量
+        for x in range(194, 240):
             px[x, y] = (0, 0, 0)
     raw = to565(bg)
     assert len(raw) == 240 * 240 * 2
