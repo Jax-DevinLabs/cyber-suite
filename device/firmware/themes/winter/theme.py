@@ -1,8 +1,17 @@
 # -*- coding: utf-8 -*-
-# themes/winter/theme.py —— 冬季圣诞：霓虹线条的"圣诞夜小镇广场"
+# themes/winter/theme.py —— 冬季圣诞「圣诞夜小镇广场」
 #
-# v2.0.0 按万圣节那套"先参考景、再分层程序化素材"重做（参考图见
-# device/docs/refs/winter/圣诞夜小镇参考.jpg），画面从"一棵树+雪人"扩成整条小镇夜景：
+# v2.3.0 升级为"位图背景 + 角色贴片动画"（同 sponge v2.2.0 范式，素材由
+# device/tools/gen_winter.py 从 device/docs/ref/sprites_xmas/ 烘焙）：
+#   背景：bg_0/bg_1/bg_2.bin 三帧轮播（主树绕树干基部摆动 ±1.4°，周期 2.4s：
+#         0→1→2→1 四拍各 0.6s），树顶金星改为正弦调制的实心小圆闪烁
+#   雪人：snowman.bin 贴右侧 C 位（x≈180，脚踩雪堆线 y≈218）
+#   雪橇：sleigh_a/b.bin 两帧（鹿腿换相）横穿天空 x -110→300 循环，
+#         y≈34±6 正弦起伏，飞行高度与右下雪人 bbox 不相交
+#   雪/暴雪：矢量逻辑原样保留，叠画在最上层
+# 任一 bin 缺失 → 整体回退 v2.0.0 纯矢量画法（老代码全部保留不删）。
+#
+# v2.0.0 矢量版说明（回退分支沿用）：
 #   远景：弯月 + 星星（会闪）+ 两道远山雪脊 + 薄薄近丘
 #   中景：积雪小屋（斜顶积雪/烟囱冒烟/窗内烛光闪/门廊花环/门口礼物盒）
 #         教堂钟楼（尖顶十字架/钟窗/拱窗/侧厅/拱门）
@@ -74,11 +83,13 @@ class Theme:
         self.api = api
         self.cv = api.cv
         self.t = 0.0
+        self.ts = 0.0         # 位图分支真秒时基（1 t单位=40ms，不能把 t 当秒用）
 
     # ---------------- 初始化 ----------------
     def setup(self, cfg):
         cv = self.cv
         self.count = int(cfg.get("snow", 18) or 18)
+        self.ts = 0.0         # 位图分支真秒时基（秒制节奏统一走 self.ts）
         self.wind = cfg.get("wind", 1)
         self.shake = 0.0
         self.boost = 0.0
@@ -158,7 +169,44 @@ class Theme:
         self.trail = []
         self.gait = 0.0
 
-        self._build_bg()
+        # v2.3.0：加载三帧位图背景 + 角色贴片（RGB565，纯黑底=键色透明）。
+        # 任一文件缺失 → 全部回退 v2.0.0 纯矢量画法，不让主题崩。
+        self.bgs = None
+        self.spr = {}
+        self.star_xy = (120, 70)
+        try:
+            import json
+            _d = __file__.replace("\\", "/").rsplit("/", 1)[0]
+            if _d and not _d.startswith("/") and ":" not in _d[:3]:
+                _d = "/" + _d
+            _sz = json.load(open(_d + "/sizes.json"))
+            _frames = []
+            for _k in ("bg_0", "bg_1", "bg_2"):
+                _w, _h = _sz[_k]
+                _b = bytearray(_w * _h * 2)
+                _f = open(_d + "/" + _k + ".bin", "rb")
+                _f.readinto(_b)
+                _f.close()
+                _frames.append(_b)
+            _spr = {}
+            for _k in ("snowman", "sleigh_a", "sleigh_b"):
+                _w, _h = _sz[_k]
+                _b = bytearray(_w * _h * 2)
+                _f = open(_d + "/" + _k + ".bin", "rb")
+                _f.readinto(_b)
+                _f.close()
+                _spr[_k] = (_w, _h, _b)
+            self.bgs = _frames
+            self.spr = _spr
+            self.star_xy = tuple(_sz.get("tree_star", (120, 70)))
+            # 雪橇（位图分支）：x -110→300 循环，y 天空航道起伏
+            self.sleigh_on = 1
+            self.sleigh_x = -110.0
+            self.sleigh_y = 34.0
+        except Exception:
+            self.bgs = None   # 素材不齐 → v2.0.0 纯矢量
+            self.spr = {}
+            self._build_bg()
 
     def _mk_tree(self, cx, base_y, h, half, tiers, lpt, phase, bright):
         """展开一棵分层松树：每层三角形 + 锯齿底边，底边挂灯/彩球"""
@@ -543,59 +591,69 @@ class Theme:
         if n > cap:
             del self.flakes[:n - cap]
 
-        # ---- 炊烟 ----
-        self.smoke_t += k
-        if self.smoke_t > 9.0:
-            self.smoke_t = 0.0
-            self.smoke.append([88.0, 100.0, 1.2, 1.0])
-        sm = []
-        for s in self.smoke:
-            s[1] -= 0.40 * k
-            s[0] += 0.15 * k + s64(s[1] * 0.09) * 0.22 * k
-            s[2] += 0.065 * k
-            s[3] -= 0.011 * k
-            if s[3] > 0 and s[1] > 44:
-                sm.append(s)
-        self.smoke = sm
+        # ---- 位图分支：雪橇队横穿天空（y 航道在雪人 bbox 上方，不相交）----
+        if self.bgs is not None:
+            self.ts += dt * 0.001   # 真秒时基（1 t单位=40ms，秒制节奏用 ts）
+            if self.sleigh_on:
+                self.sleigh_x += 80.0 * (dt * 0.001)   # 80px/s，全程约 5.3s
+                if self.sleigh_x > 300.0:
+                    self.sleigh_x = -110.0
+                self.sleigh_y = 34.0 + s64(self.ts * 2.62) * 6.0  # ±6，周期 ~2.4s
+            # ---- 雪花逻辑之后共用的部分已在上面跑完，这里直接返回 ----
+        else:
+            # ---- 炊烟（v2.0.0 矢量景才有烟囱）----
+            self.smoke_t += k
+            if self.smoke_t > 9.0:
+                self.smoke_t = 0.0
+                self.smoke.append([88.0, 100.0, 1.2, 1.0])
+            sm = []
+            for s in self.smoke:
+                s[1] -= 0.40 * k
+                s[0] += 0.15 * k + s64(s[1] * 0.09) * 0.22 * k
+                s[2] += 0.065 * k
+                s[3] -= 0.011 * k
+                if s[3] > 0 and s[1] > 44:
+                    sm.append(s)
+            self.smoke = sm
 
-        # ---- 圣诞老人雪橇 ----
-        if self.santa_on:
-            spd = self.sled_spd * (1.0 + self.wind * 0.10)
-            self.u += spd * k
-            if self.u >= 1.0:
-                self.u -= 1.0
-                self.trail = []
-            u = self.u
-            y0 = GROUND + 16.0
-            y1 = -52.0
-            self.sled_y = y0 - u * (y0 - y1)
-            amp = 26.0 + 175.0 * (u ** 0.85)
-            theta = 3.14159 + 6.2832 * 2.0 * u
-            nx = 150.0 + math.cos(theta) * amp
-            wrapped = False
-            if nx > w + 58.0:
-                nx -= (w + 116.0)
-                wrapped = True
-            elif nx < -58.0:
-                nx += (w + 116.0)
-                wrapped = True
-            if wrapped:
-                self.trail = []
-            if -20.0 < nx < w + 20.0:
-                dx = nx - self.sled_x
-                if 0.4 < dx < 40.0:
-                    self.sled_dir = 1
-                elif -40.0 < dx < -0.4:
-                    self.sled_dir = -1
-            self.sled_x = nx
-            self.gait += 0.46 * k
-            if -24.0 < nx < w + 24.0 and -12.0 < self.sled_y < GROUND - 10:
-                self.trail.append([nx - 22 * self.sled_dir, self.sled_y + 2, 9.0])
-            if len(self.trail) > 16:
-                del self.trail[:len(self.trail) - 16]
-        for tr in self.trail:
-            tr[2] -= k
-        self.trail[:] = [tr for tr in self.trail if tr[2] > 0]
+            # ---- 圣诞老人雪橇（矢量版：从雪线后走出）----
+            if self.santa_on:
+                spd = self.sled_spd * (1.0 + self.wind * 0.10)
+                self.u += spd * k
+                if self.u >= 1.0:
+                    self.u -= 1.0
+                    self.trail = []
+                u = self.u
+                y0 = GROUND + 16.0
+                y1 = -52.0
+                self.sled_y = y0 - u * (y0 - y1)
+                amp = 26.0 + 175.0 * (u ** 0.85)
+                theta = 3.14159 + 6.2832 * 2.0 * u
+                nx = 150.0 + math.cos(theta) * amp
+                wrapped = False
+                if nx > w + 58.0:
+                    nx -= (w + 116.0)
+                    wrapped = True
+                elif nx < -58.0:
+                    nx += (w + 116.0)
+                    wrapped = True
+                if wrapped:
+                    self.trail = []
+                if -20.0 < nx < w + 20.0:
+                    dx = nx - self.sled_x
+                    if 0.4 < dx < 40.0:
+                        self.sled_dir = 1
+                    elif -40.0 < dx < -0.4:
+                        self.sled_dir = -1
+                self.sled_x = nx
+                self.gait += 0.46 * k
+                if -24.0 < nx < w + 24.0 and -12.0 < self.sled_y < GROUND - 10:
+                    self.trail.append([nx - 22 * self.sled_dir, self.sled_y + 2, 9.0])
+                if len(self.trail) > 16:
+                    del self.trail[:len(self.trail) - 16]
+            for tr in self.trail:
+                tr[2] -= k
+            self.trail[:] = [tr for tr in self.trail if tr[2] > 0]
 
     def _flick(self, i):
         f = 0.72 + 0.28 * s64(self.t * 0.11 + i * 1.9)
@@ -606,6 +664,40 @@ class Theme:
     # ---------------- 绘制（每帧） ----------------
     def draw(self, cv):
         w = cv.w
+        t = self.t
+
+        # ---- v2.3.0 位图分支：三帧背景轮播 + 贴片动画 ----
+        if self.bgs is not None:
+            ts = self.ts             # 真秒（秒制节奏统一用 ts，勿用 t：1 t单位=40ms）
+            # 树摆相位：0→1→2→1 四拍各 0.6s，全周期 2.4s
+            ph = int(ts / 0.6) & 3
+            cv.buf[:] = self.bgs[(0, 1, 2, 1)[ph]]
+            # 树顶金星：亮度正弦调制的实心小圆
+            sx, sy = self.star_xy
+            f = 0.5 + 0.5 * s64(ts * 2.62 + 1.0)
+            fill_disc(cv, sx, sy, 3, cv.tint(self.c_star, 0.45 + 0.55 * f))
+            if f > 0.6:
+                fill_disc(cv, sx, sy, 1, self.c_snow)
+            # 雪人：右侧 C 位，脚踩雪堆线 y≈218
+            if "snowman" in self.spr:
+                sw, sh, buf = self.spr["snowman"]
+                cv.blit_key(180 - sw // 2, 218 - sh, buf, sw, sh)
+            # 雪橇队：a/b 帧按鹿腿节奏（约 0.42s/步）交替
+            if self.sleigh_on and "sleigh_a" in self.spr:
+                k = "sleigh_a" if (int(ts * 2.4) & 1) == 0 else "sleigh_b"
+                fw, fh, fbuf = self.spr[k]
+                cv.blit_key(int(self.sleigh_x), int(self.sleigh_y), fbuf, fw, fh)
+            # 飘雪
+            for fl in self.flakes:
+                x = int(fl[0]); y = int(fl[1])
+                if fl[4] == 2:
+                    cv.glow(x, y, self.c_snow, self.c_snow_d)
+                elif fl[4] == 1:
+                    cv.px(x, y, self.c_snow)
+                else:
+                    cv.px(x, y, self.c_snow_d2)
+            return
+
         t = self.t
         cv.buf[:] = self.bg
 
@@ -829,22 +921,40 @@ class Theme:
         t = cmd.get("t")
         if t == "shake":
             self.shake = 78.0
-        elif t in ("santa", "summon"):
-            self.santa_on = 1
-            self.u = 0.0
-            self.trail = []
-            self.sled_dir = 1
-            self.gait = 0.0
-            self.sled_x = 124.0
-            self.sled_y = GROUND + 16.0
+        elif t in ("santa", "summon", "sleigh"):
+            if self.bgs is not None:
+                # 位图分支：雪橇队从左侧重新起飞
+                self.sleigh_on = 1
+                self.sleigh_x = -110.0
+            else:
+                self.santa_on = 1
+                self.u = 0.0
+                self.trail = []
+                self.sled_dir = 1
+                self.gait = 0.0
+                self.sled_x = 124.0
+                self.sled_y = GROUND + 16.0
         elif t == "dismiss":
-            self.santa_on = 0
-            self.trail = []
+            if self.bgs is not None:
+                self.sleigh_on = 0
+            else:
+                self.santa_on = 0
+                self.trail = []
         elif t == "add_snow":
             self.count = min(60, self.count + 8)
             self.setup({"snow": self.count, "wind": self.wind})
+        elif t == "reset":
+            self.setup({"snow": self.count, "wind": self.wind})
 
     def actions(self):
+        if self.bgs is not None:
+            acts = [{"k": "shake", "label": "摇一摇（大雪）", "icon": "snow"}]
+            if self.sleigh_on:
+                acts.append({"k": "dismiss", "label": "送走雪橇队", "icon": "santa"})
+            else:
+                acts.append({"k": "sleigh", "label": "雪橇起飞", "icon": "santa"})
+            acts.append({"k": "reset", "label": "重置", "style": "danger"})
+            return acts
         if self.santa_on:
             return [
                 {"k": "shake", "label": "摇一摇（大雪）", "icon": "snow"},
@@ -863,3 +973,5 @@ class Theme:
         self.trail = []
         self.smoke = []
         self.bg = None
+        self.bgs = None         # 释放 3×115KB 背景帧
+        self.spr = {}           # 释放 ~30KB 贴片

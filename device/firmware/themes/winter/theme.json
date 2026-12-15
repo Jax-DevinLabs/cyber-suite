@@ -2,9 +2,9 @@
   "id": "winter",
   "name": "冬季圣诞",
   "name_en": "Winter Christmas",
-  "ver": "2.0.0",
+  "ver": "2.3.0",
   "author": "cyber-suite",
-  "desc": "简约霓虹圣诞夜：弯月与疏星、一条雪脊、积雪小屋（烟囱冒烟/暖窗/花环）、教堂钟楼与一棵挂灯主树、红帽雪人；默认零星小雪，摇一摇下暴雪+树冠摆动，点「召唤圣诞老人」从雪线后走出。",
+  "desc": "位图圣诞夜小镇：教堂房群与大圣诞树绕树干基部摆动（三帧轮播 ±1.4°），树顶金星闪烁；大雪人贴右侧 C 位雪堆上，鹿拉雪橇队两帧换相横穿天空航道；零星小雪叠画，摇一摇下暴雪。素材缺失自动回退 v2.0.0 纯矢量画法。",
   "tags": ["节日", "圣诞", "冬季"],
   "params": [
     {"k": "snow", "label": "雪花数量", "type": "int", "min": 10, "max": 46, "def": 18},
@@ -12,7 +12,8 @@
   ],
   "actions": [
     {"k": "shake", "label": "摇一摇（大雪）", "icon": "snow"},
-    {"k": "summon", "label": "召唤圣诞老人", "icon": "santa"}
+    {"k": "sleigh", "label": "雪橇起飞", "icon": "santa"},
+    {"k": "reset", "label": "重置", "style": "danger"}
   ],
   "events": [],
   "preview": {"accent": "#7cd6ff", "bg": "#000000"}

@@ -1,6 +1,16 @@
 # -*- coding: utf-8 -*-
 # themes/fireworks/theme.py —— 春节烟花：除夕村口舞狮
 #
+# v2.3.0 升级为「美工位图背景 + 舞狮贴片三帧表演动画」：
+#   背景：bg.bin（240×240 RGB565，牌坊灯笼串+中式侧屋+地面空地，setup 一次读入）
+#   舞狮：lion_a/b/c.bin 三帧贴片（站姿/迈步/作揖下蹲，统一缩放脚底对齐）
+#         + _r 水平镜像帧（回程走位朝右，避免"倒着走"）
+#         表演循环：右上进场的走入（a/b 交替）→ 站定 → 两次作揖 → 原地踏步
+#         → 从右侧走出（镜像帧）→ 再正向进场，周期约 9.4s
+#   烟花：v2.0.0 的 9 种绽放逻辑原样保留（爆点上限 y≤110，在狮头顶 y≈130 之上，
+#         粒子/火箭画在舞狮贴片之前，狮子在最上层天然遮挡）
+#   回退：任一 bin 缺失或读失败 → 整套回退 v2.0.0 纯代码矢量画法（老代码全保留）
+#
 # v2.0.0 按"先参考景、再分层程序化素材"重做（参考图见
 # device/docs/refs/fireworks/除夕舞狮烟花参考.jpg）：
 #   远景：夜空 14 颗暗星 + 8 颗会闪的星
@@ -22,6 +32,17 @@ import random
 TWO_PI = 6.28318
 SIN64 = [math.sin(TWO_PI * i / 64.0) for i in range(64)]
 HORIZON = 206
+
+# ---- v2.3.0 舞狮贴片表演参数 ----
+LION_FEET_Y = 226     # 脚底基线：地面亮线实测 y≈150，舞狮站前景空地（建筑基座 y≈176 之前）
+LION_ACT_X = 105.0    # 表演位（地面空地中部，贴片宽 111 → 占 x 50~160）
+LION_HOME_X = 252.0   # 进场起点（画面右侧外）
+LION_GONE_X = 262.0   # 走出判定（完全离屏再切回进场）
+LION_WALK_SPD = 62.0  # 走位速度 px/s（145px 走位 ≈ 2.3s，全场周期约 9.4s）
+# 表演段时刻表：(持续秒, 段名) —— 站定→作揖×2→踏步→收势，共 4.6s
+LION_ACT_SCHED = ((0.5, "a"), (0.7, "c"), (0.35, "a"), (0.7, "c"),
+                  (0.45, "a"), (1.3, "tap"), (0.6, "a"))
+LION_HOP_T = 0.55     # 手动跃起动画时长（秒）
 
 
 def s64(a):
@@ -293,9 +314,48 @@ class Theme:
             (235, 170, 235, 181, 5, 6, 1.3, 2.0),
         ]
 
-        # ---- 预渲染造型精灵 + 静态景 ----
-        self._build_sprites()
-        self._build_bg()
+        # ---- v2.3.0 位图背景 + 舞狮贴片（逐项 try/except，任一缺失回退矢量画法）----
+        self.bmp = None
+        self.lspr = {}
+        try:
+            _d = __file__.replace("\\", "/").rsplit("/", 1)[0]
+            if _d and not _d.startswith("/") and ":" not in _d[:3]:
+                _d = "/" + _d
+            self.bmp = bytearray(self.cv.w * self.cv.h * 2)
+            _f = open(_d + "/bg.bin", "rb")
+            _n = _f.readinto(self.bmp)
+            _f.close()
+            if _n != len(self.bmp):
+                raise OSError("bg.bin short read")
+            import json
+            _sz = json.load(open(_d + "/sizes.json"))
+            for _k in ("lion_a", "lion_b", "lion_c",
+                       "lion_a_r", "lion_b_r", "lion_c_r"):
+                _w, _h = _sz[_k]
+                _b = bytearray(_w * _h * 2)
+                _f = open(_d + "/" + _k + ".bin", "rb")
+                _n = _f.readinto(_b)
+                _f.close()
+                if _n != len(_b):
+                    raise OSError(_k + " short read")
+                self.lspr[_k] = (_w, _h, _b)
+        except Exception:
+            self.bmp = None
+            self.lspr = {}
+
+        if self.bmp is None:
+            # 位图素材不齐 → v2.0.0 矢量画法（预渲染造型精灵 + 静态景）
+            self._build_sprites()
+            self._build_bg()
+
+        # ---- 舞狮贴片表演状态机 ----
+        self.lx = LION_HOME_X    # 脚底中心 x
+        self.lmode = "enter"     # enter 走入 / act 表演 / exit 走出
+        self.lt = 0.0            # 本阶段已进行秒数
+        self.lfr = "lion_a"      # 当前贴片帧
+        self.lbob = 0            # 本帧 y 起伏（走路颠步/站立呼吸）
+        self.lhop = 0.0          # 手动跃起剩余秒数
+        self.lbow_req = False    # 管理端「作揖」请求（走入中收到则就地开演）
 
         # ---- 烟花状态 ----
         self.parts = []        # [x,y,px,py,vx,vy,g,life,maxlife,ci,tw]
@@ -756,7 +816,12 @@ class Theme:
             else:
                 i += 1
 
-        # ---- 舞狮 ----
+        # ---- 舞狮：v2.3.0 贴片表演状态机（位图模式）----
+        if self.bmp is not None:
+            self._lion_tick(dt * 0.001)
+            return
+
+        # ---- 舞狮（v2.0.0 矢量画法，位图素材缺失时回退用）----
         spd = 0.55 + 0.40 * s64(t * 0.045 + 0.7)
         if spd < 0.18:
             spd = 0.18
@@ -863,8 +928,133 @@ class Theme:
                 self.c_blink = 4.5
                 self.c_wait = 100.0 + random.uniform(0, 120)
 
+    # ---------------- 舞狮贴片表演（v2.3.0） ----------------
+    def _lion_tick(self, ds):
+        """贴片舞狮状态机：走入 → 表演（作揖×2+踏步）→ 走出 → 再进场。
+        帧切换时机用固定时刻表 + 走路颠步正弦衔接，避免硬切跳变的生硬感。"""
+        self.lt += ds
+        if self.lhop > 0:
+            self.lhop -= ds
+            if self.lhop <= 0:
+                self.lhop = 0.0
+        lt = self.lt
+        if self.lmode == "enter":
+            self.lx -= LION_WALK_SPD * ds
+            if self.lbow_req and self.lx > 40.0:
+                # 走入途中点到「作揖」：就地停下开演
+                self.lbow_req = False
+                self.lmode = "act"
+                self.lt = 0.0
+            elif self.lx <= LION_ACT_X:
+                self.lx = LION_ACT_X
+                self.lmode = "act"
+                self.lt = 0.0
+            else:
+                self.lfr = "lion_a" if (int(lt / 0.15) & 1) == 0 else "lion_b"
+                self.lbob = -int(abs(s64(lt * 21.0)) * 2.0)   # 迈步颠步起伏
+                return
+        elif self.lmode == "act":
+            # 按时刻表推进；随时响应新的作揖请求（重新演一遍）
+            if self.lbow_req:
+                self.lbow_req = False
+                self.lt = 0.0
+                lt = 0.0
+            acc = 0.0
+            seg = "a"
+            for dur, k in LION_ACT_SCHED:
+                if lt < acc + dur:
+                    seg = k
+                    break
+                acc += dur
+            else:
+                self.lmode = "exit"
+                self.lt = 0.0
+                self.lbob = 0
+                return
+            if seg == "tap":
+                self.lfr = "lion_a" if (int(lt / 0.13) & 1) == 0 else "lion_b"
+                self.lbob = -int(abs(s64(lt * 26.0)) * 1.5)   # 踏步小幅颠动
+            elif seg == "c":
+                self.lfr = "lion_c"
+                self.lbob = int(s64(lt * 4.5) * 1.0)          # 作揖时身体轻轻下沉呼吸
+            else:
+                self.lfr = "lion_a"
+                self.lbob = int(s64(lt * 1.4) * 1.0)          # 站立慢呼吸
+            return
+        else:  # exit：朝右走出（镜像帧），走完再从右侧正向进场（素材朝左）
+            self.lx += LION_WALK_SPD * ds
+            if self.lx >= LION_GONE_X:
+                self.lx = LION_HOME_X
+                self.lmode = "enter"
+                self.lt = 0.0
+                self.lfr = "lion_a"
+                self.lbob = 0
+                return
+            self.lfr = "lion_a_r" if (int(lt / 0.15) & 1) == 0 else "lion_b_r"
+            self.lbob = -int(abs(s64(lt * 21.0)) * 2.0)
+
+    def _lion_sprite(self, cv):
+        """贴片舞狮：脚底对齐基线，走路颠步 / 跃起弧线都落在 y 上"""
+        w, h, buf = self.lspr[self.lfr]
+        hy = LION_FEET_Y - h + self.lbob
+        if self.lhop > 0:
+            u = 1.0 - self.lhop / LION_HOP_T
+            hy -= int(s64(u * 3.14159) * 14.0)
+        cv.blit_key(int(self.lx) - w // 2, hy, buf, w, h)
+
     # ---------------- 绘制 ----------------
+    def _draw_v23(self, cv):
+        """v2.3.0 位图分支：bg.bin 整帧还原 → 代码烟花（天上）→ 舞狮贴片（最上层）"""
+        cv.buf[:] = self.bmp
+        t = self.t
+        # 火箭（从建筑后面升起，画在狮子之下被天然遮挡）
+        for r in self.rockets:
+            rx = int(r[0])
+            ry = int(r[1])
+            pal = self.pal[r[5]]
+            if self.trail:
+                cv.line(rx, ry + 2, rx, ry + 9, pal[2])
+                cv.px(rx, ry + 2, pal[1])
+                cv.px(rx, ry + 4, pal[1])
+            cv.glow(rx, ry, self.c_core, pal[1])
+        # 爆闪
+        for f in self.flashes:
+            fx = int(f[0])
+            fy = int(f[1])
+            pal = self.pal[f[3]]
+            cv.line(fx - 4, fy, fx + 4, fy, pal[0])
+            cv.line(fx, fy - 4, fx, fy + 4, pal[0])
+            cv.line(fx - 3, fy - 3, fx + 3, fy + 3, pal[1])
+            cv.line(fx - 3, fy + 3, fx + 3, fy - 3, pal[1])
+            cv.glow(fx, fy, self.c_core, pal[0])
+        # 烟花粒子（爆点上限 y≤110，狮头顶 y≈130 之上；垂落的火星被狮子贴片遮住）
+        lastg = 0
+        lpx = 0
+        lpy = 0
+        t55 = t * 0.55
+        for p in self.parts:
+            pal = self.pal[p[9]]
+            lv = p[8]
+            c = pal[lv]
+            if p[10]:
+                if s64(t55 + p[0] * 0.37) < 0.0:
+                    c = pal[2] if lv < 2 else pal[3]
+            ix = int(p[0])
+            iy = int(p[1])
+            cv.line(int(p[2]), int(p[3]), ix, iy, c)
+            gp = p[11]
+            if gp and gp == lastg:
+                cv.line(lpx, lpy, ix, iy, c)
+            lastg = gp
+            lpx = ix
+            lpy = iy
+        # 舞狮贴片（最上层）
+        self._lion_sprite(cv)
+
     def draw(self, cv):
+        if self.bmp is not None and self.lspr:
+            self._draw_v23(cv)
+            return
         cv.buf[:] = self.bg
         t = self.t
         # 会闪的星
@@ -1515,10 +1705,18 @@ class Theme:
             self._spawn_burst(random.randint(70, 190), random.randint(44, 86),
                               random.randrange(9), random.randrange(8), 1.05)
         elif t in ("hop", "jump"):
-            if self.lion_turn <= 0 and self.lion_hop <= 0:
-                self.lion_hop = 26.0
-            if self.child_hop <= 0:
-                self.child_hop = 12.0
+            if self.bmp is not None:
+                if self.lhop <= 0:
+                    self.lhop = LION_HOP_T
+            else:
+                if self.lion_turn <= 0 and self.lion_hop <= 0:
+                    self.lion_hop = 26.0
+                if self.child_hop <= 0:
+                    self.child_hop = 12.0
+        elif t in ("bow", "greet"):
+            # 舞狮作揖：表演中重演一遍；走入中就地停下开演
+            if self.bmp is not None:
+                self.lbow_req = True
         elif t == "reset":
             self.parts = []
             self.rockets = []
@@ -1539,14 +1737,27 @@ class Theme:
             self.child_hop_y = 0.0
             self.next_kind = 0
             self.launch_t = 8.0
+            # 舞狮贴片状态机复位
+            self.lx = LION_HOME_X
+            self.lmode = "enter"
+            self.lt = 0.0
+            self.lfr = "lion_a"
+            self.lbob = 0
+            self.lhop = 0.0
+            self.lbow_req = False
 
     def actions(self):
-        return [
+        acts = [
             {"k": "launch", "label": "放一朵烟花", "icon": "rocket"},
             {"k": "burst", "label": "空中开花", "icon": "burst"},
-            {"k": "hop", "label": "舞狮跃起", "icon": "lion"},
-            {"k": "reset", "label": "重置", "style": "danger"},
         ]
+        if self.bmp is not None:
+            acts.append({"k": "bow", "label": "舞狮作揖", "icon": "lion"})
+            acts.append({"k": "hop", "label": "舞狮跃起", "icon": "jump"})
+        else:
+            acts.append({"k": "hop", "label": "舞狮跃起", "icon": "lion"})
+        acts.append({"k": "reset", "label": "重置", "style": "danger"})
+        return acts
 
     def state(self):
         return {"count": len(self.parts)}
@@ -1557,3 +1768,5 @@ class Theme:
         self.flashes = []
         self.pending = []
         self.bg = None
+        self.bmp = None        # 释放 115KB 背景 + ~124KB 贴片
+        self.lspr = {}
