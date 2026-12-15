@@ -6,7 +6,7 @@
 #   背景：bg_0/bg_1/bg_2.bin 三帧轮播（主树绕树干基部摆动 ±1.4°，周期 2.4s：
 #         0→1→2→1 四拍各 0.6s），树顶金星改为正弦调制的实心小圆闪烁
 #   雪人：snowman.bin 贴右侧 C 位（x≈180，脚踩雪堆线 y≈218）
-#   雪橇：sleigh_a/b.bin 两帧（鹿腿换相）横穿天空 x -110→300 循环，
+#   雪橇：sleigh_a/b.bin 两帧（鹿腿换相）自右向左横穿天空 x 300→-110 循环，
 #         y≈34±6 正弦起伏，飞行高度与右下雪人 bbox 不相交
 #   雪/暴雪：矢量逻辑原样保留，叠画在最上层
 # 任一 bin 缺失 → 整体回退 v2.0.0 纯矢量画法（老代码全部保留不删）。
@@ -201,7 +201,7 @@ class Theme:
             self.star_xy = tuple(_sz.get("tree_star", (120, 70)))
             # 雪橇（位图分支）：x -110→300 循环，y 天空航道起伏
             self.sleigh_on = 1
-            self.sleigh_x = -110.0
+            self.sleigh_x = 300.0
             self.sleigh_y = 34.0
         except Exception:
             self.bgs = None   # 素材不齐 → v2.0.0 纯矢量
@@ -595,9 +595,9 @@ class Theme:
         if self.bgs is not None:
             self.ts += dt * 0.001   # 真秒时基（1 t单位=40ms，秒制节奏用 ts）
             if self.sleigh_on:
-                self.sleigh_x += 80.0 * (dt * 0.001)   # 80px/s，全程约 5.3s
-                if self.sleigh_x > 300.0:
-                    self.sleigh_x = -110.0
+                self.sleigh_x -= 80.0 * (dt * 0.001)   # 80px/s 自右向左飞（贴片构图鹿在左朝左），全程约 5.1s
+                if self.sleigh_x < -110.0:
+                    self.sleigh_x = 300.0
                 self.sleigh_y = 34.0 + s64(self.ts * 2.62) * 6.0  # ±6，周期 ~2.4s
             # ---- 雪花逻辑之后共用的部分已在上面跑完，这里直接返回 ----
         else:
@@ -925,7 +925,7 @@ class Theme:
             if self.bgs is not None:
                 # 位图分支：雪橇队从左侧重新起飞
                 self.sleigh_on = 1
-                self.sleigh_x = -110.0
+                self.sleigh_x = 300.0
             else:
                 self.santa_on = 1
                 self.u = 0.0
