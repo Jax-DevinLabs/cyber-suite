@@ -18,7 +18,7 @@ SPR = os.path.join(ROOT, "device", "docs", "ref", "sprites")
 V2 = os.path.join(SPR, "sponge_v2")
 OUT = os.path.join(ROOT, "device", "firmware", "themes", "sponge")
 
-BRIGHT = 0.72           # 亮度系数（老板反馈颜色太亮）
+BRIGHT = 0.90           # 亮度系数（老板反馈颜色太亮）
 TARGET_H = 70           # 海绵宝宝贴片目标高（含网）
 PAD = 8
 
@@ -65,8 +65,8 @@ def main():
         ("sb_up", os.path.join(V2, "sponge_swing_up.png"), CROP),
         ("sb_down", os.path.join(V2, "sponge_swing_down.png"), CROP),
         # 派大星沿用旧素材，同样降亮度；bbox (236,55,788,967) + pad
-        ("pt_a", os.path.join(SPR, "patrick_a.png"), (236 - PAD, 55 - PAD, 788 + PAD, 967 + PAD)),
-        ("pt_b", os.path.join(SPR, "patrick_b.png"), (236 - PAD, 55 - PAD, 788 + PAD, 967 + PAD)),
+        ("pt_a", os.path.join(SPR, "patrick_a2.png"), (236 - PAD, 55 - PAD, 788 + PAD, 967 + PAD)),
+        ("pt_b", os.path.join(SPR, "patrick_b2.png"), (236 - PAD, 55 - PAD, 788 + PAD, 967 + PAD)),
     ]
     for name, src, crop in jobs:
         im, tw = crop_scale(src, crop)
@@ -87,7 +87,7 @@ def main():
         print(name, im.size)
     # 派大星目标高 95：单独处理（上面按 TARGET_H=70 缩了，需要重做）
     PH = 95
-    for name, src in (("pt_a", "patrick_a.png"), ("pt_b", "patrick_b.png")):
+    for name, src in (("pt_a", "patrick_a2.png"), ("pt_b", "patrick_b2.png")):
         im = Image.open(os.path.join(SPR, src)).convert("RGB")
         im = im.crop((236 - PAD, 55 - PAD, 788 + PAD, 967 + PAD))
         tw = max(1, round(im.width * PH / im.height))
