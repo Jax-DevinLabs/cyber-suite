@@ -116,7 +116,8 @@ class Theme:
             import json
             _sz = json.load(open(_d + "/sizes.json"))
             _need = ("sb_a", "sb_a_l", "sb_b", "sb_b_l",
-                     "sb_c", "sb_c_l", "pt_a", "pt_b")
+                     "sb_up", "sb_up_l", "sb_down", "sb_down_l",
+                     "pt_a", "pt_b")
             for _k in _need:
                 _w, _h = _sz[_k]
                 _b = bytearray(_w * _h * 2)
@@ -285,9 +286,9 @@ class Theme:
         self._spongebob(cv, self.sb_x, 186, self.sb_dir, self.t)
 
     def _catch_pass(self):
-        """挥网中段抓最近一只水母（位图/矢量分支共用）"""
+        """挥网出击段抓最近一只水母（位图/矢量分支共用）"""
         tip = self._net_tip()
-        if 0.15 < self.swing < 0.45 and not self.caught:
+        if self.swing > 0 and (1.0 - self.swing / 0.9) >= 0.4 and not self.caught:
             best = None
             bd = 22500.0
             for j in self.jellies:
@@ -317,9 +318,11 @@ class Theme:
         cv.blit_key(40 - w // 2, 214 - h, buf, w, h)
 
     def _sponge_sprite(self, cv):
-        """海绵宝宝贴片：走路 a/b 交替、挥网切 c 帧；朝左用水平镜像；脚底贴海床"""
+        """海绵宝宝贴片 v2.2.1：走路 a/b 交替、挥网两拍（up 蓄力→down 出击）；
+        朝左用水平镜像；脚底贴海床。挥网进度 u∈[0,1]：前 40% 蓄力、后 60% 出击"""
         if self.swing > 0:
-            k = "sb_c"
+            u = 1.0 - self.swing / 0.9
+            k = "sb_up" if u < 0.4 else "sb_down"
         else:
             k = "sb_a" if (int(self.walk_ph * 0.5) & 1) == 0 else "sb_b"
         if self.sb_dir < 0:
@@ -328,16 +331,15 @@ class Theme:
         cv.blit_key(int(self.sb_x) - w // 2, 214 - h, buf, w, h)
 
     def _net_tip(self):
-        """网口位置（v2.2.0 按 70px 贴片几何重算）：站位 sb_x、脚底 y≈214"""
+        """网口位置（v2.2.1）：举网站位 sb_x、脚底 y≈214。
+        蓄力期网在后上方；出击期网向前下方贴地（抓捕判定只在出击段生效）"""
         d = self.sb_dir
-        hx = self.sb_x + d * 16
-        hy = 214 - 46
         if self.swing > 0:
             u = 1.0 - self.swing / 0.9
-            ang = -0.35 - s64(u * 3.14159) * 1.05
-        else:
-            ang = -0.35
-        return (hx + math.cos(ang) * 20 * d, hy + math.sin(ang) * 20)
+            if u < 0.4:      # sb_up：网兜在后上方
+                return (self.sb_x - d * 14, 214 - 58)
+            return (self.sb_x + d * 24, 214 - 12)   # sb_down：网口前下贴地
+        return (self.sb_x + d * 14, 214 - 52)       # 举网站姿
 
     def _jelly(self, cv, x, y, r, ph):
         cd, c = self.c_pink_d, self.c_pink
