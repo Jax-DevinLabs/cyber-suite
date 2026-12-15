@@ -1,6 +1,15 @@
 # -*- coding: utf-8 -*-
 # themes/sponge/theme.py —— 霓虹线条版「海绵宝宝抓水母」
 #
+# v2.4.0 挥网改空中挥动（老板反馈：不要把网铺到地上，能挥动就行）：
+#   美工重出 sb_down 帧（挥网中、网在头顶前上方空中），尺寸按 sizes.json 读；
+# v2.4.1 评审 r6 校准：新网帧基准朝左（网兜画在左上）→ 朝右走用 _l 镜像、
+#   朝左走用基准帧（走路帧 sb_a/sb_b 仍沿用 v2.2.1 约定，勿混同）；
+#   网口按素材 rim 中心实测：蓄力 (sb_x-d*4,157)、出击 (sb_x+d*9,159)、
+#   站姿 (sb_x,162)；抓捕判定 _catch_pass 用 _net_tip 自动跟着上移；
+#   自动触发 y 判定以网口为基准 abs(j.y-159)<110（保证触发的挥网必在
+#   抓捕半径内，不空挥）；挥网时长 0.9s→0.8s 更利落。
+#
 # v2.3.0：比奇堡新背景（菠萝屋+花云+珊瑚海葵）+ 派大星迈步巡逻
 # （x∈[18,66] 来回走动，迈步两帧交替，朝右走用 _m 镜像）；
 # 迈步贴片缺失自动回退呼吸两帧固定站位，不让主题崩。
@@ -57,6 +66,11 @@ def fill_poly(cv, pts, c, step=2, offset=0):
 
 def sand_y(x):
     return int(216 + 3 * math.sin(x * 0.05) + 2 * math.sin(x * 0.11 + 1.0))
+
+
+NET_SWING_T = 0.8        # 挥网总时长 s（v2.4.0：0.9→0.8，挥动更利落）
+NET_TIP_Y = 214 - 55     # 出击段网口空中高度 y=159（v2.4.1：按新 sb_down 素材
+                         # 网兜 rim 中心实测校准，评审 r6）
 
 
 class Theme:
@@ -199,14 +213,18 @@ class Theme:
             elif self.sb_x > 150:
                 self.sb_x = 150.0
                 self.sb_dir = -1
-            # 水母在正前方附近 → 自动挥网（按钮也能手动挥）
+            # 水母在正前方附近 → 自动挥网（按钮也能手动挥）。
+            # v2.4.1 网口空中 y=159，自动触发 y 判定以网口为基准 ±110
+            # （覆盖水母活动区 y 49~158；顶上 y<49 的够不着——距网口 ≥138px 已出
+            # 抓捕半径 150 与 |dx|<62 的合成包络 √(62²+110²)≈126px，判定即保证
+            # 触发的挥网必能抓到，不空挥）
             for j in self.jellies:
                 if j["caught"]:
                     continue
                 dx = j["x"] - self.sb_x
-                if abs(dx) < 62 and 0 < dx * self.sb_dir and abs(j["y"] - 150) < 60:
+                if abs(dx) < 62 and 0 < dx * self.sb_dir and abs(j["y"] - NET_TIP_Y) < 110:
                     self.sb_dir = 1 if dx > 0 else -1
-                    self.swing = 0.9
+                    self.swing = NET_SWING_T
                     self.caught = False
                     break
         if self.swing > 0:
@@ -264,7 +282,7 @@ class Theme:
         t = cmd.get("t")
         if t in ("swing", "net"):
             if self.swing <= 0:
-                self.swing = 0.9
+                self.swing = NET_SWING_T
                 self.caught = False
         elif t == "reset":
             self.setup({"jelly": self.njelly})
@@ -323,7 +341,7 @@ class Theme:
     def _catch_pass(self):
         """挥网出击段抓最近一只水母（位图/矢量分支共用）"""
         tip = self._net_tip()
-        if self.swing > 0 and (1.0 - self.swing / 0.9) >= 0.4 and not self.caught:
+        if self.swing > 0 and (1.0 - self.swing / NET_SWING_T) >= 0.4 and not self.caught:
             best = None
             bd = 22500.0
             for j in self.jellies:
@@ -363,27 +381,36 @@ class Theme:
 
     def _sponge_sprite(self, cv):
         """海绵宝宝贴片 v2.2.1：走路 a/b 交替、挥网两拍（up 蓄力→down 出击）；
-        朝左用水平镜像；脚底贴海床。挥网进度 u∈[0,1]：前 40% 蓄力、后 60% 出击"""
+        v2.4.0 换美工新 sb_down（网在头顶前上方空中挥动），命名/镜像约定不变；
+        朝左用水平镜像（sb_down_l）；脚底贴海床。挥网进度 u∈[0,1]：
+        前 40% 蓄力、后 60% 空中挥出"""
         if self.swing > 0:
-            u = 1.0 - self.swing / 0.9
+            u = 1.0 - self.swing / NET_SWING_T
             k = "sb_up" if u < 0.4 else "sb_down"
+            # v2.4.1：新网帧基准朝左（网兜画在左上），朝右走时用 _l 镜像
+            if self.sb_dir > 0:
+                k += "_l"
         else:
             k = "sb_a" if (int(self.walk_ph * 0.5) & 1) == 0 else "sb_b"
-        if self.sb_dir < 0:
-            k += "_l"
+            # 走路帧沿用 v2.2.1 约定（基准朝右），朝左走时镜像——勿与网帧混同
+            if self.sb_dir < 0:
+                k += "_l"
         w, h, buf = self.spr[k]
         cv.blit_key(int(self.sb_x) - w // 2, 214 - h, buf, w, h)
 
     def _net_tip(self):
-        """网口位置（v2.2.1）：举网站位 sb_x、脚底 y≈214。
-        蓄力期网在后上方；出击期网向前下方贴地（抓捕判定只在出击段生效）"""
+        """网口位置（v2.4.1）：举网站位 sb_x、脚底 y≈214。
+        网口坐标按新素材网兜 rim 中心实测校准（评审 r6：
+        dir=1 用 _l 帧 rim→sb_x-4.1(蓄力)/+8.5(出击)；dir=-1 用基准帧对称）；
+        蓄力期网在后上方，出击期网口在头顶前上方空中（不贴地），
+        抓捕判定只在出击段生效"""
         d = self.sb_dir
         if self.swing > 0:
-            u = 1.0 - self.swing / 0.9
+            u = 1.0 - self.swing / NET_SWING_T
             if u < 0.4:      # sb_up：网兜在后上方
-                return (self.sb_x - d * 14, 214 - 58)
-            return (self.sb_x + d * 24, 214 - 12)   # sb_down：网口前下贴地
-        return (self.sb_x + d * 14, 214 - 52)       # 举网站姿
+                return (self.sb_x - d * 4, 157)
+            return (self.sb_x + d * 9, NET_TIP_Y)   # sb_down：网口前上方空中
+        return (self.sb_x, 162)                     # 举网站姿
 
     def _jelly(self, cv, x, y, r, ph):
         cd, c = self.c_pink_d, self.c_pink

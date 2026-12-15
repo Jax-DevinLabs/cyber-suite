@@ -1,19 +1,26 @@
 # -*- coding: utf-8 -*-
-"""gen_ray.py —— 霓虹主题 v2.4.0 鳐鱼贴片烘焙（一次性脚本）
+"""gen_ray.py —— 霓虹主题 v2.4.1 鳐鱼贴片烘焙（侧视图重制版）
 
-输入（device/docs/ref/sprites_ray/，1024×1024 纯黑底霓虹线稿，正面朝镜头）：
-  ray_a.png 两翼上扬 / ray_b.png 放平 / ray_c.png 下压（美工自检合格）
+老板反馈：v2.4.0 的鳐鱼是"正面朝镜头"，看起来像竖着游；
+改用侧视图——从屏幕看过去侧着水平游动，两翅上下扇动，像鱼一样游。
 
-做法（对齐 gen_sponge_v221.py 的统一裁切框工艺）：
-1) 三帧各自实测非黑 bbox，取并集 + 8px 边距 = 统一裁切框（帧间注册：
-   躯干/尾巴在三帧内位置关系一致，扇鳍时不会整体跳动）
-2) 同一缩放系数把统一裁切框缩到翼展 76px（以 b 帧 bbox 宽为基准量级，
-   鱼缸里比螃蟹大、不抢主角）
-3) RGB565 大端（黑=0x0000，_fast_blit_add 加色天然透明），
+输入（device/docs/ref/sprites_ray/，16:9 纯黑底霓虹线稿，头朝左、水平游姿）：
+  ray_side_a.png 两翅上扬（上拍相位）
+  ray_side_b.png 两翅放平（中间相位）
+  ray_side_c.png 两翅下拍（下压相位）
+  （旧正面素材 ray_a/b/c.png 保留作画风参考，不再使用）
+
+做法（沿用统一裁切框工艺，注册对齐最重要）：
+1) 三帧各自实测非黑 bbox，取并集 + 8px 边距 = 统一裁切框
+   （三帧为同一底图编辑生成，躯干/头/尾位置一致，只有翅膀角度不同）
+2) 同一缩放系数把统一裁切框缩到体宽 120px（老板要求 110~130）
+3) 右下角水印兜底抹黑（ImageGen 会盖 "AI生成 WORKBUDDY" 角标）
+4) RGB565 大端（黑=0x0000，_fast_blit_add 加色天然透明），
    另存水平镜像 _m 帧（掉头换向用）
 
 产物（device/firmware/themes/neon/）：
   ray_a/ray_b/ray_c.bin + ray_a_m/ray_b_m/ray_c_m.bin + sizes.json（w/h）
+  硬约束：6 个 bin 同一 (w,h)，theme.py 用同一 w*h 读全部 6 帧。
 """
 import json
 import os
@@ -24,13 +31,12 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 SRC = os.path.join(ROOT, "device", "docs", "ref", "sprites_ray")
 OUT = os.path.join(ROOT, "device", "firmware", "themes", "neon")
 
-TH = 28        # 非黑像素阈值（与 gen_winter.py 一致）
-PAD = 8        # 统一裁切框外边距
-TARGET_W = 76  # 目标翼展 px
+TH = 40         # 非黑像素阈值（比 gen_winter.py 的 28 略高：滤掉 AI 图角落的孤立暗噪点）
+PAD = 8         # 统一裁切框外边距
+TARGET_W = 120  # 目标体宽 px（老板要求 110~130）
 
 
-def bbox_of(path):
-    im = Image.open(path).convert("RGB")
+def bbox_img(im):
     px = im.load()
     w, h = im.size
     x0, y0, x1, y1 = w, h, -1, -1
@@ -43,6 +49,16 @@ def bbox_of(path):
                 if y < y0: y0 = y
                 if y > y1: y1 = y
     return (x0, y0, x1 + 1, y1 + 1)
+
+
+def wipe_watermark(im):
+    """右下角水印兜底抹黑（AI 生成角标区域）"""
+    px = im.load()
+    w, h = im.size
+    for y in range(int(h * 0.92), h):
+        for x in range(int(w * 0.90), w):
+            px[x, y] = (0, 0, 0)
+    return im
 
 
 def to565(im):
@@ -63,21 +79,29 @@ def to565(im):
 
 def main():
     os.makedirs(OUT, exist_ok=True)
-    frames = ("ray_a", "ray_b", "ray_c")
+    frames = ("ray_side_a", "ray_side_b", "ray_side_c")
+    out_names = {"ray_side_a": "ray_a", "ray_side_b": "ray_b", "ray_side_c": "ray_c"}
+
+    # ---- 0) 先抹水印，bbox 也对抹黑后的图测（防止水印污染统一裁切框）----
+    imgs = {}
+    for name in frames:
+        im = Image.open(os.path.join(SRC, name + ".png")).convert("RGB")
+        imgs[name] = wipe_watermark(im)
 
     # ---- 1) 实测各帧 bbox，取并集 + 边距 = 统一裁切框 ----
     boxes = {}
     for name in frames:
-        boxes[name] = bbox_of(os.path.join(SRC, name + ".png"))
+        boxes[name] = bbox_img(imgs[name])
         print("%s bbox = %s" % (name, boxes[name]))
     ux0 = min(b[0] for b in boxes.values()) - PAD
     uy0 = min(b[1] for b in boxes.values()) - PAD
     ux1 = max(b[2] for b in boxes.values()) + PAD
     uy1 = max(b[3] for b in boxes.values()) + PAD
-    crop = (max(0, ux0), max(0, uy0), min(1024, ux1), min(1024, uy1))
+    crop = (max(0, ux0), max(0, uy0), min(imgs[frames[0]].width, ux1),
+            min(imgs[frames[0]].height, uy1))
     print("统一裁切框 =", crop, "尺寸", (crop[2] - crop[0], crop[3] - crop[1]))
 
-    # ---- 2) 同一裁切框 + 同一缩放系数 → 翼展 76px ----
+    # ---- 2) 同一裁切框 + 同一缩放系数 → 体宽 120px ----
     cw = crop[2] - crop[0]
     ch = crop[3] - crop[1]
     tw = TARGET_W
@@ -86,14 +110,14 @@ def main():
 
     sizes = {"w": tw, "h": th}
     for name in frames:
-        im = Image.open(os.path.join(SRC, name + ".png")).convert("RGB").crop(crop)
+        im = imgs[name].crop(crop)
         im = im.resize((tw, th), Image.LANCZOS)
         for suffix, img in (("", im), ("_m", im.transpose(Image.FLIP_LEFT_RIGHT))):
             raw = to565(img)
-            fn = os.path.join(OUT, name + suffix + ".bin")
+            fn = os.path.join(OUT, out_names[name] + suffix + ".bin")
             with open(fn, "wb") as f:
                 f.write(raw)
-            print("  -> %s.bin  %dx%d  %d bytes" % (name + suffix, tw, th, len(raw)))
+            print("  -> %s.bin  %dx%d  %d bytes" % (out_names[name] + suffix, tw, th, len(raw)))
     with open(os.path.join(OUT, "sizes.json"), "w") as f:
         json.dump(sizes, f)
     print("sizes.json:", sizes)

@@ -1,6 +1,18 @@
 # -*- coding: utf-8 -*-
 # themes/winter/theme.py —— 冬季圣诞「圣诞夜小镇广场」
 #
+# v2.5.0 树摆连续化（还原老板认可的"果冻式"连续晃动手感）：
+#   v2.4.0 用美工三帧贴片 a→b→c→b 四拍硬切（±2°）又生硬又弱。v2.5.0 运行时
+#   不再用三帧，改为 setup 里以 tree_a.bin 单帧为基预合成 12 帧水平剪切变体：
+#     dx(y) = A * ((ay-y)/ay)^1.7 * sin(2π i/N)，ay=树干锚点行，根部行（y≥ay-2）
+#     偏移恒 0（房子/地面纹丝不动——硬要求）；键控拷贝跳过 0x0000。
+#   播放：预合成两套（幅度烘在帧里，播放时不可缩放）——常态用 A=4px 套全周期
+#     连续播放（顶部 ±4px，周期 2.4s 沿用被认可节奏，帧间 ≤2px 平滑无跳变）；
+#     boost>0（点「大雪」/shake）时切 A=12px 套全周期（±12px）且相位速度 ×2.2
+#     （更强更急的晃动）。
+#   树顶金星位置按当前帧的剪切偏移同步横移（按星行高度处的行偏移公式算）。
+#   预合成失败（内存不足/文件缺失）→ 回退 v2.4.0 三帧离散方案，不让主题崩。
+#
 # v2.4.0 修复"树晃房子跟着掰开晃动"：废除 v2.3.0 三帧旋转背景轮播（该方案把
 # 与树矩形重叠的房檐也带转了），改为——
 #   背景：bg.bin 单帧（bg_winter_v2：教堂房群原位/月/雪堆线/右 1/4 雪人空地，
@@ -230,6 +242,78 @@ class Theme:
             self.trees_bm = []
             self.spr = {}
             self._build_bg()
+
+        # ---- v2.5.0 树摆：预合成水平剪切帧序列（果冻式连续摆动）----
+        # 以 tree_a.bin 单帧为基，各合成 N=12 帧（覆盖完整正弦周期 0°~330°）：
+        #   dx = round(A * f(y) * sin(2π i/N))，f(y) = ((ay-y)/ay)^1.7
+        # ay = 树干锚点行（tree_anchor[1]），根部行（y≥ay-2）偏移恒 0。
+        # 预合成两套（幅度烘在帧里，播放时不可缩放）：
+        #   tseq_lo：A=4px  常态全周期播放（顶部 ±4px，帧间步进 ≤2px，平滑微摆，
+        #            比旧矢量版常态 amp 1.4 略活泼）
+        #   tseq_hi：A=12px boost 播放（顶部 ±12px）+ 相位速度 ×2.2 —— 大雪/shake
+        #            时更强更急的晃动（旧矢量版 boost amp 6.8 的加强版）
+        # 每帧 w*h*2 ≈ 19KB，两套 24 帧 ≈ 464KB（PSRAM 放得下）；合成用行切片拷贝，
+        # 一次性 setup 开销 <2s。任一步失败（含 MemoryError）→ 回退三帧离散。
+        self.tseq_lo = None
+        self.tseq_hi = None
+        self.tseq_lo_sdx = []   # 每帧星行处的水平偏移（金星同步横移用）
+        self.tseq_hi_sdx = []
+        if self.bmp and self.trees_bm:
+            def _compose(_A):
+                _tw, _th, _tb = self.trees_bm[0]
+                _ax, _ay = self.tree_anchor
+                _N = 12
+                _sx0, _sy0 = self.tree_star[0]      # 星基位（tree_a 原位）
+                _fs = ((_ay - _sy0) / float(_ay)) ** 1.7
+                _frames = []
+                _sdx = []
+                for _i in range(_N):
+                    _sn = math.sin(TWO_PI * _i / _N)
+                    _b = bytearray(len(_tb))
+                    for _y in range(_th):
+                        _ro = _y * _tw * 2
+                        if _y >= _ay - 2:
+                            _b[_ro:_ro + _tw * 2] = _tb[_ro:_ro + _tw * 2]
+                            continue                # 根部行零位移（硬要求）
+                        _f = ((_ay - _y) / float(_ay)) ** 1.7
+                        _dx = int(_A * _f * _sn + (0.5 if _sn >= 0 else -0.5))
+                        if _dx == 0:
+                            _b[_ro:_ro + _tw * 2] = _tb[_ro:_ro + _tw * 2]
+                        elif _dx > 0:
+                            # 行内容整体右移 dx：src[0 : tw-dx] → dst[dx : tw]
+                            _nb = (_tw - _dx) * 2
+                            _b[_ro + _dx * 2:_ro + _tw * 2] = _tb[_ro:_ro + _nb]
+                        else:
+                            # 左移：src[-dx : tw] → dst[0 : tw+dx]
+                            _nb = (_tw + _dx) * 2
+                            _b[_ro:_ro + _nb] = _tb[_ro - _dx * 2:_ro + _tw * 2]
+                    _frames.append((_tw, _th, _b))
+                    _sdx.append(int(_A * _fs * _sn + (0.5 if _sn >= 0 else -0.5)))
+                return _frames, _sdx
+            try:
+                self.tseq_lo, self.tseq_lo_sdx = _compose(4.0)
+                self.tseq_hi, self.tseq_hi_sdx = _compose(12.0)
+                self.trees_bm = []   # 剪切帧就位后释放三帧贴片（省 ~58KB）
+            except Exception:
+                self.tseq_lo = None
+                self.tseq_hi = None  # 内存不足/合成失败 → 回退三帧离散
+                self.trees_bm = []
+                # 重新加载三帧贴片（前面可能已被上面分支释放或未释放，统一重建）
+                try:
+                    _trees = []
+                    for _k in ("tree_a", "tree_b", "tree_c"):
+                        _w, _h = _sz[_k]
+                        _b = bytearray(_w * _h * 2)
+                        _f = open(_d + "/" + _k + ".bin", "rb")
+                        _f.readinto(_b)
+                        _f.close()
+                        _trees.append((_w, _h, _b))
+                    self.trees_bm = _trees
+                except Exception:
+                    self.bmp = 0     # 连三帧都没了 → 纯矢量
+                    self.bg = None
+                    self.spr = {}
+                    self._build_bg()
 
     def _mk_tree(self, cx, base_y, h, half, tiers, lpt, phase, bright):
         """展开一棵分层松树：每层三角形 + 锯齿底边，底边挂灯/彩球"""
@@ -696,16 +780,35 @@ class Theme:
         # ---- v2.4.0 位图分支：单帧背景 + 树独立贴片摆动 + 贴片动画 ----
         if self.bmp:
             ts = self.ts             # 真秒（秒制节奏统一用 ts，勿用 t：1 t单位=40ms）
-            # 树摆相位：a→b→c→b 四拍各 0.6s，全周期 2.4s（房子全程零位移）
-            ph = int(ts / 0.6) & 3
-            ti = (0, 1, 2, 1)[ph]
+            # 树摆相位（v2.5.0：预合成剪切帧序列全周期连续播放；合成失败回退
+            # v2.4.0 三帧离散 a→b→c→b 四拍各 0.6s）。房子/背景全程零位移不变。
+            if self.tseq_lo is not None:
+                if self.boost > 0.05:
+                    # boost（大雪/shake）：A=12px 套全序列，相位速度 ×2.2
+                    # （步长 0.2/2.2≈0.09s，全周期约 1.1s，强且急的晃动）
+                    fi = int(ts / (0.2 / 2.2)) % 12
+                    tw, thh, tbuf = self.tseq_hi[fi]
+                    sdx = self.tseq_hi_sdx[fi]
+                else:
+                    # 常态：A=4px 套全序列，每步 0.2s，全周期 2.4s 沿用被认可节奏
+                    fi = int(ts / 0.2) % 12
+                    tw, thh, tbuf = self.tseq_lo[fi]
+                    sdx = self.tseq_lo_sdx[fi]
+            else:
+                ph = int(ts / 0.6) & 3
+                fi = (0, 1, 2, 1)[ph]
+                tw, thh, tbuf = self.trees_bm[fi]
+                sdx = 0
             cv.buf[:] = self.bg
             # 树贴片：树干基部锚点钉死在雪堆线 (TREE_X, TREE_Y)
-            tw, thh, tbuf = self.trees_bm[ti]
             ax, ay = self.tree_anchor
             cv.blit_key(TREE_X - ax, TREE_Y - ay, tbuf, tw, thh)
-            # 树顶金星：位置随摆动帧微移，亮度正弦调制的实心小圆
-            sx, sy = self.tree_star[ti]
+            # 树顶金星：随当前帧剪切偏移同步横移（星行行偏移烘在 *_sdx）
+            if self.tseq_lo is not None:
+                sx, sy = self.tree_star[0]
+                sx += sdx
+            else:
+                sx, sy = self.tree_star[fi]
             sx += TREE_X - ax
             sy += TREE_Y - ay
             f = 0.5 + 0.5 * s64(ts * 2.62 + 1.0)
@@ -1009,5 +1112,9 @@ class Theme:
         self.smoke = []
         self.bg = None
         self.bmp = 0            # 退出位图分支
+        self.tseq_lo = None     # 释放两套剪切帧序列（24×~19KB ≈ 464KB）
+        self.tseq_hi = None
+        self.tseq_lo_sdx = []
+        self.tseq_hi_sdx = []
         self.trees_bm = []      # 释放 3×~19KB 树贴片（bg 115KB 已随 self.bg 释放）
         self.spr = {}           # 释放 ~30KB 贴片

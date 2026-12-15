@@ -2,22 +2,69 @@
   "id": "fireworks",
   "name": "春节烟花",
   "name_en": "Spring Festival Fireworks",
-  "ver": "2.3.2",
+  "ver": "2.4.1",
   "author": "cyber-suite",
-  "desc": "v2.3.2 背景换 v3（回 v1 布局：牌坊左/侧屋右、建筑当陪衬、上 2/3 天空纯净）；舞狮重校站位（脚踩两楼间空地前沿 y=175、表演位居中 x=135），烟花爆点上限收到 y≤55（狮头顶之上）、x 拉满全宽更显满天烟花。",
-  "tags": ["节日", "烟花", "舞狮", "春节"],
+  "desc": "v2.4.0 背景换 v4（楼贴两边、空地加宽、地面收薄）；舞狮下拉到前景台面线 y=205（地面区前缘，不再悬空）；烟花爆点上限放宽到 y≤70、x 拉满全宽。v2.4.1 评审校准：表演位 x137→140（消除狮身对牌坊右缘 2px 压叠，两侧净空全在空地内）。",
+  "tags": [
+    "节日",
+    "烟花",
+    "舞狮",
+    "春节"
+  ],
   "params": [
-    {"k": "density", "label": "烟花密度", "type": "int", "min": 1, "max": 6, "def": 3},
-    {"k": "size", "label": "每朵粒子数", "type": "int", "min": 12, "max": 40, "def": 22},
-    {"k": "trail", "label": "曳光拖尾", "type": "bool", "def": 1}
+    {
+      "k": "density",
+      "label": "烟花密度",
+      "type": "int",
+      "min": 1,
+      "max": 6,
+      "def": 3
+    },
+    {
+      "k": "size",
+      "label": "每朵粒子数",
+      "type": "int",
+      "min": 12,
+      "max": 40,
+      "def": 22
+    },
+    {
+      "k": "trail",
+      "label": "曳光拖尾",
+      "type": "bool",
+      "def": 1
+    }
   ],
   "actions": [
-    {"k": "launch", "label": "放一朵烟花", "icon": "rocket"},
-    {"k": "burst", "label": "空中开花", "icon": "burst"},
-    {"k": "bow", "label": "舞狮作揖", "icon": "lion"},
-    {"k": "hop", "label": "舞狮跃起", "icon": "jump"},
-    {"k": "reset", "label": "重置", "style": "danger"}
+    {
+      "k": "launch",
+      "label": "放一朵烟花",
+      "icon": "rocket"
+    },
+    {
+      "k": "burst",
+      "label": "空中开花",
+      "icon": "burst"
+    },
+    {
+      "k": "bow",
+      "label": "舞狮作揖",
+      "icon": "lion"
+    },
+    {
+      "k": "hop",
+      "label": "舞狮跃起",
+      "icon": "jump"
+    },
+    {
+      "k": "reset",
+      "label": "重置",
+      "style": "danger"
+    }
   ],
   "events": [],
-  "preview": {"accent": "#ff5c5c", "bg": "#000000"}
+  "preview": {
+    "accent": "#ff5c5c",
+    "bg": "#000000"
+  }
 }
