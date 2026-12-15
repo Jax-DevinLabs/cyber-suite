@@ -1,0 +1,22 @@
+{
+  "id": "fireworks",
+  "name": "春节烟花",
+  "name_en": "Spring Festival Fireworks",
+  "ver": "2.0.0",
+  "author": "cyber-suite",
+  "desc": "除夕村口舞狮：牌坊挂着春联灯笼和鞭炮串，村屋暖窗拱门，地面散着彩屑；夜空轮换绽放 9 种烟花（菊花/双色环/垂柳/土星环/心形/五角星/风车/银冠闪烁/二次爆裂）；舞狮穿花布身四腿奔跑、点头张嘴、偶尔跃起，身边跟着提灯笼的虎头帽小朋友。",
+  "tags": ["节日", "烟花", "舞狮", "春节"],
+  "params": [
+    {"k": "density", "label": "烟花密度", "type": "int", "min": 1, "max": 6, "def": 3},
+    {"k": "size", "label": "每朵粒子数", "type": "int", "min": 12, "max": 40, "def": 22},
+    {"k": "trail", "label": "曳光拖尾", "type": "bool", "def": 1}
+  ],
+  "actions": [
+    {"k": "launch", "label": "放一朵烟花", "icon": "rocket"},
+    {"k": "burst", "label": "空中开花", "icon": "burst"},
+    {"k": "hop", "label": "舞狮跃起", "icon": "lion"},
+    {"k": "reset", "label": "重置", "style": "danger"}
+  ],
+  "events": [],
+  "preview": {"accent": "#ff5c5c", "bg": "#000000"}
+}
