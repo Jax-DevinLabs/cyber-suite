@@ -1,0 +1,18 @@
+{
+  "id": "halloween",
+  "name": "万圣节夜",
+  "name_en": "Halloween Night",
+  "ver": "2.1.0",
+  "author": "cyber-suite",
+  "desc": "黑底霓虹线条的鬼屋山丘夜景：满月+薄云+绕月蝙蝠，山坡上的歪斜鬼屋（窗里烛光闪、烟囱冒烟）、挂南瓜灯的枯树与枝头猫头鹰，墓碑/歪栅栏/低雾，前景两盏大南瓜灯；白幽灵与蝙蝠巡游，可点按钮加幽灵/蝙蝠/南瓜。",
+  "tags": ["节日", "万圣节", "恐怖"],
+  "params": [],
+  "actions": [
+    {"k": "add", "label": "👻 幽灵", "args": {"kind": "gho"}},
+    {"k": "add", "label": "🦇 蝙蝠", "args": {"kind": "bat"}},
+    {"k": "add", "label": "🎃 南瓜", "args": {"kind": "pkn"}},
+    {"k": "reset", "label": "重置", "style": "danger"}
+  ],
+  "events": [],
+  "preview": {"accent": "#ff8a1e", "bg": "#000000"}
+}
