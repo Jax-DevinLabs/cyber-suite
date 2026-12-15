@@ -85,3 +85,15 @@ CRITICAL: keep each creature's silhouette simple and readable at small size; do 
 
 ### 未验收声明
 被拒候选 A1/A2 未通过身份硬闸门，不得作为后续编辑基线。
+
+
+## 追加：用户批准素材直接转代码（2026-12-15 下午）
+
+用户提供霓虹双人组截图作为 APPROVED MASTER（`device/docs/ref/user_approved_sponge_pair.png`）：
+- 派大星：尖顶梯形空心轮廓 + 两条斜下手臂 + 紧挨竖椭圆眼黑瞳 + 粗眉歪笑 + 绿边紫花短裤 + 粉点
+- 海绵宝宝：波浪边方海绵 + 大小洞洞 + 超大白眼蓝瞳 + 大椭圆鼻 + 大笑两牙 + 橙领带蓝衬衫棕短裤 + 条纹袜
+
+按此直接改代码（不再 AI 生成）：
+- 海绵宝宝 → **APPROVED**，特征全部对齐批准素材
+- 派大星 → **R2 PARTIAL**：体型（宽水滴梯形）、空心轮廓、眼/眉/短裤/粉点已对齐；但 240px 下内部细节仍偏简，判定为部分通过（不是失败状态，可继续 R1 精修）
+- 板子 57ms/帧，verify_web 全过；挥网交互 3 次全中

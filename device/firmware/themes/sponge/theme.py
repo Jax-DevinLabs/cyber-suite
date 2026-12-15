@@ -298,106 +298,126 @@ class Theme:
             cv.line(jx, jy + 1, jx, jy + 2, self.c_pink)
 
     def _spongebob(self, cv, x, y, d, t):
-        """经典动作：在沙地上左右来回走，单手举网，走到水母跟前挥网
-        立体感：亮黄填充 + 洞洞圆环（AI 素材风格）"""
+        """按用户批准素材：波浪边方海绵+大小洞洞+超大白眼蓝瞳+大椭圆鼻+大笑两牙+橙领带蓝衬衫棕短裤+条纹袜"""
         c, cd = self.c_yellow, self.c_yellow_d
         bob = int(abs(s64(self.walk_ph)) * 2)
         cx, cy = int(x), y + bob
-        w, h = 18, 21
-        body = [(cx-w+2, cy-h), (cx+w-2, cy-h), (cx+w, cy-h+2),
-                (cx+w, cy+h-2), (cx+w-2, cy+h), (cx-w+2, cy+h),
-                (cx-w, cy+h-2), (cx-w, cy-h+2)]
-        fill_poly(cv, body, cd, 2, int(self.t) & 1)
-        dpath(cv, body, c, cd, closed=True)
-        # 洞洞：圆环（AI 素材里海绵的立体感主要来自这些洞）
-        for (hx, hy, r) in ((cx-10,cy-11,3),(cx+7,cy-12,2),(cx-5,cy-2,2),
-                            (cx+10,cy+3,3),(cx-3,cy+6,2),(cx+11,cy-4,1)):
-            cv.circle(hx, hy, r, cd)
+        w, h = 19, 22
+        # 波浪边方形海绵轮廓（每边轻微起伏）
+        pts = []
+        for i in range(9):
+            pts.append((cx - w + i*2*w//8, cy - h + (1 if i & 1 else 0)))
+        for i in range(1, 7):
+            pts.append((cx + w + (1 if i & 1 else 0), cy - h + i*2*h//6))
+        for i in range(1, 9):
+            pts.append((cx + w - i*2*w//8, cy + h - (1 if i & 1 else 0)))
+        for i in range(1, 6):
+            pts.append((cx - w - (1 if i & 1 else 0), cy + h - i*2*h//5))
+        fill_poly(cv, pts, cd, 2, int(self.t) & 1)
+        dpath(cv, pts, c, cd, closed=True)
+        # 大小洞洞（批准素材：大洞+小洞错落）
+        for hole in ((cx-11,cy-11,3),(cx+9,cy-12,2),(cx+13,cy-2,3),(cx-13,cy-2,2),
+                     (cx-9,cy+5,2),(cx+10,cy+6,3),(cx+3,cy+1,1),(cx-3,cy-5,1)):
+            cv.circle(hole[0], hole[1], hole[2], c)
+            cv.circle(hole[0], hole[1], hole[2], cd)
+        # 两只超大白眼（蓝瞳）+ 眉
         for ex in (cx-6, cx+6):
-            cv.circle(ex, cy-7, 5, self.c_cyan_d)
-            cv.circle(ex, cy-7, 5, self.c_white)
-            cv.circle(ex+1, cy-7, 2, self.c_blue)
-            cv.px(ex+1, cy-8, self.c_coal)
-        dpath(cv, [(cx-9,cy+2),(cx-4,cy+8),(cx+4,cy+8),(cx+9,cy+2)], c, cd)
+            cv.circle(ex, cy-7, 6, self.c_cyan_d)
+            cv.circle(ex, cy-7, 6, self.c_white)
+            cv.circle(ex+1, cy-7, 3, self.c_blue)
+            cv.px(ex+1, cy-7, self.c_coal)
+            cv.line(ex-3, cy-14, ex+2, cy-13, c)
+        # 大椭圆鼻（橙）
+        cv.line(cx+1, cy-2, cx+8, cy+1, self.c_orange)
+        cv.line(cx+1, cy-1, cx+8, cy+2, self.c_orange)
+        # 大笑露两牙（大弧嘴 + 两方牙）
+        dpath(cv, [(cx-9,cy+3),(cx-5,cy+9),(cx+3,cy+10),(cx+9,cy+4)], c, cd)
         for tx in (cx-4, cx+1):
-            cv.line(tx, cy+8, tx, cy+11, self.c_white)
-            cv.line(tx+2, cy+8, tx+2, cy+11, self.c_white)
+            cv.line(tx, cy+9, tx+2, cy+9, self.c_white)
+            cv.line(tx, cy+10, tx+2, cy+10, self.c_white)
             cv.line(tx, cy+11, tx+2, cy+11, self.c_white)
-        dpath(cv, [(cx-2,cy+11),(cx,cy+13),(cx+2,cy+11)], self.c_pink, self.c_pink_d)
-        cv.line(cx-w, cy+10, cx+w, cy+10, self.c_white)
-        dline(cv, cx-w, cy+13, cx+w, cy+13, self.c_orange, self.c_orange_d)
-        dline(cv, cx-2, cy+11, cx+2, cy+11, self.c_red, cd)
-        dline(cv, cx+2, cy+11, cx, cy+15, self.c_red, cd)
+        # 蓝衬衫领 + 橙领带 + 棕短裤
+        dline(cv, cx-w+2, cy+10, cx-2, cy+13, self.c_cyan, self.c_cyan_d)
+        dline(cv, cx+2, cy+13, cx+w-2, cy+10, self.c_cyan, self.c_cyan_d)
+        dline(cv, cx-1, cy+13, cx+2, cy+13, self.c_orange, self.c_orange_d)
+        dline(cv, cx+2, cy+13, cx, cy+17, self.c_orange, self.c_orange_d)
+        dline(cv, cx-w, cy+14, cx+w, cy+17, self.c_orange, self.c_orange_d)
+        dline(cv, cx-w, cy+11, cx+w, cy+11, self.c_orange, self.c_orange_d)
+        # 走路腿 + 条纹袜
         st = s64(self.walk_ph * 2.2)
         for sgn in (-1, 1):
             kx = cx + sgn*8
-            fx = kx + int(st * 6 * sgn)
-            lift = int(abs(st) * 3 * sgn)
-            dline(cv, kx, cy+h-3, fx, cy+h+10 - lift, c, cd)
-            dline(cv, fx-3, cy+h+10 - lift, fx+3, cy+h+10 - lift, self.c_white, self.c_cyan_d)
-        hx2 = cx - d*(w+9)
-        hy2 = cy - 12 + int(s64(t * 1.6) * 3)
-        dline(cv, cx - d*w, cy, hx2, hy2, c, cd)
-        for k in (-2, 0, 2):
-            cv.line(hx2 + k, hy2, hx2 + k + 1, hy2 - 3, c)
-        hx = cx + d*(w+6)
-        hy = cy - 9
+            fx = kx + int(st * 5 * sgn)
+            dline(cv, kx, cy+h-4, fx, cy+h+9, self.c_white, self.c_cyan_d)
+            cv.line(fx-1, cy+h+3, fx+1, cy+h+3, self.c_cyan)
+            cv.line(fx-1, cy+h+6, fx+1, cy+h+6, self.c_cyan)
+            cv.line(fx-3, cy+h+9, fx+3, cy+h+9, self.c_white)
+        # 双手（左手下垂、右手举网）
+        dline(cv, cx-w, cy+2, cx-w-9, cy+10, c, cd)
+        dline(cv, cx+w, cy+2, cx+w+8, cy-8, c, cd)
+        # 网兜
+        hx, hy = cx+w+8, cy-8
         if self.swing > 0:
             u = 1.0 - self.swing / 0.9
             ang = -0.35 - s64(u * 3.14159) * 1.05
         else:
             ang = -0.35 + s64(t * 0.9) * 0.08
-        px_, py_ = hx + d*int(math.cos(ang)*10), hy + int(math.sin(ang)*10)
-        dline(cv, hx, hy, px_, py_, c, cd)
+        px_ = hx + d*int(math.cos(ang)*10)
+        py_ = hy + int(math.sin(ang)*10)
+        dline(cv, hx, hy, px_, py_, self.c_orange, self.c_orange_d)
         tx = int(px_ + d*math.cos(ang)*24)
         ty = int(py_ + math.sin(ang)*24)
         dline(cv, px_, py_, tx, ty, self.c_orange, self.c_orange_d)
-        pts = []
+        pts2 = []
         for i in range(11):
             a = TWO_PI * i / 10
-            pts.append((tx + int(math.cos(a) * 8), ty + int(math.sin(a) * 7)))
-        dpath(cv, pts, self.c_white, self.c_cyan_d, closed=True)
+            pts2.append((tx + int(math.cos(a)*8), ty + int(math.sin(a)*7)))
+        dpath(cv, pts2, self.c_white, self.c_cyan_d, closed=True)
         for gx in (-4, 0, 4):
             cv.line(tx+gx, ty-4, tx+gx, ty+4, self.c_cyan)
-        if self.swing > 0.3:
-            gx = px_ + d*int(math.cos(ang + 0.9)*24)
-            gy = py_ + int(math.sin(ang + 0.9)*24)
-            cv.line(tx, ty, gx, gy, self.c_cyan)
 
     def _patrick(self, cv, x, y, t):
-        """按真实帧+AI素材B：圆润五角海星、绿花短裤、大笑，站在左侧"""
+        """按用户批准素材：单尖顶梯形海星 + 两条斜下手臂 + 紧挨竖椭圆眼 + 粗眉歪笑 + 绿边紫花短裤"""
         c, cd = self.c_pink, self.c_pink_d
-        bob = int(abs(s64(t * 1.3)) * 3)
-        cx, cy = x, y + bob
-        # 圆润五角：头顶一叶、左右斜上两叶(手臂)、左右下两叶(脚)，用平滑半径
-        pts = []
-        for i in range(20):
-            a = -1.5708 + TWO_PI * i / 20
-            rr = 22.0 * (0.70 + 0.30 * math.cos(5 * (a + 1.5708)))
-            pts.append((int(cx + math.cos(a) * rr * 0.88), int(cy + math.sin(a) * rr * 1.22)))
-        fill_poly(cv, pts, cd, 2, int(self.t) & 1)
+        bob = int(abs(s64(t * 1.3)) * 2)
+        cx, cy = 60 + int(s64(t*0.7)), y + bob
+        # 轮廓：尖顶 → 收腰 → 两条斜下手臂 → 圆底梯形
+        pts = [(cx, cy-32), (cx+7, cy-24), (cx+12, cy-13),
+               (cx+30, cy+2), (cx+38, cy+10), (cx+24, cy+13),
+               (cx+20, cy+20), (cx-20, cy+20), (cx-24, cy+13),
+               (cx-38, cy+10), (cx-30, cy+2), (cx-12, cy-13), (cx-7, cy-24)]
+        # 只描边不填充（批准素材是空心霓虹轮廓，填充会变成金字塔）
         dpath(cv, pts, c, cd, closed=True)
-        # 脸（真实帧里两眼一高一低、大张笑）
-        blink = s64(t * 0.4 + 2.0) > 0.75
-        for ex, ey in ((cx-5, cy-9), (cx+5, cy-5)):
-            if blink:
-                dpath(cv, [(ex-3, ey), (ex, ey+2), (ex+3, ey)], c, cd)
-            else:
-                cv.circle(ex, ey, 3, self.c_cyan_d)
-                cv.circle(ex, ey, 3, self.c_white)
-                cv.px(ex+1, ey, self.c_coal)
-        dpath(cv, [(cx-9, cy+1), (cx-4, cy+7), (cx+4, cy+7), (cx+9, cy+1)], c, cd)
-        # 绿花短裤（真实帧：紫花）
-        dline(cv, cx-13, cy+8, cx+13, cy+8, self.c_green, self.c_green_d)
-        dline(cv, cx-12, cy+16, cx+12, cy+16, self.c_green, self.c_green_d)
-        dline(cv, cx-13, cy+8, cx-12, cy+16, self.c_green, self.c_green_d)
-        dline(cv, cx+13, cy+8, cx+12, cy+16, self.c_green, self.c_green_d)
-        for fx in (cx-8, cx, cx+8):
-            cv.px(fx, cy+12, self.c_orange)
-            cv.px(fx+1, cy+11, self.c_orange)
-            cv.px(fx-1, cy+13, self.c_orange)
-        # 双脚轻晃（原地蹦）
-        lift = int(abs(s64(t * 1.3)) * 4)
-        dline(cv, cx-5, cy+16, cx-9, cy+23 - lift, c, cd)
-        dline(cv, cx+5, cy+16, cx+9, cy+23, c, cd)
+        # 粗眉（批准素材：倒八字）
+        cv.line(cx-11, cy-12, cx-3, cy-9, c_pink_local(c))
+        cv.line(cx+3, cy-9, cx+11, cy-12, c_pink_local(c))
+        # 两只紧挨的竖椭圆眼 + 黑点瞳
+        for ex, ey in ((cx-6, cy-4), (cx+5, cy-4)):
+            cv.line(ex-3, ey-4, ex+3, ey-4, self.c_white)
+            cv.line(ex-3, ey+4, ex+3, ey+4, self.c_white)
+            cv.line(ex-3, ey-4, ex-3, ey+4, self.c_white)
+            cv.line(ex+3, ey-4, ex+3, ey+4, self.c_white)
+            cv.px(ex+1, ey+2, self.c_coal)
+        # 波浪小歪笑 + 一颗牙
+        dpath(cv, [(cx-9, cy+3), (cx-4, cy+7), (cx+1, cy+3), (cx+6, cy+7)], c, cd)
+        cv.px(cx-6, cy+7, self.c_white)
+        # 绿边紫花短裤（批准素材：绿边 + 紫花斑块）
+        dline(cv, cx-22, cy+11, cx+22, cy+11, self.c_green, self.c_green_d)
+        dline(cv, cx-20, cy+20, cx+20, cy+20, self.c_green, self.c_green_d)
+        dline(cv, cx-22, cy+11, cx-20, cy+20, self.c_green, self.c_green_d)
+        dline(cv, cx+22, cy+11, cx+20, cy+20, self.c_green, self.c_green_d)
+        for fx in (cx-12, cx+10):
+            cv.line(fx-2, cy+14, fx+1, cy+14, self.c_cyan)
+            cv.line(fx+1, cy+14, fx+2, cy+17, self.c_cyan)
+            cv.line(fx+2, cy+17, fx-1, cy+17, self.c_cyan)
+        # 两条粉色短腿
+        dline(cv, cx-9, cy+20, cx-11, cy+26, c, cd)
+        dline(cv, cx+9, cy+20, cx+11, cy+26, c, cd)
+        # 身上几个粉点
+        for (px_, py_) in ((cx-15,cy-17),(cx+13,cy-18),(cx-16,cy+3),(cx+16,cy+5),(cx,cy-25)):
+            cv.px(px_, py_, c)
+
+
+def c_pink_local(c):
+    return c
 
