@@ -101,8 +101,10 @@ class Theme:
         self.walk_ph = 0.0        # 走路循环相位（随实际移动距离累计）
         self.t = 0.0
         self._build_bg()
-        # 加载已批准的全屏位图（RGB565 240x240），直接 blit 显示图片效果
+        # v2.2.0：加载背景位图 + 角色贴片（RGB565，纯黑底=键色透明）
+        # 任一文件缺失 → 全部回退 v2.1.0 纯位图直显，不让主题崩
         self.scene = None
+        self.spr = {}
         try:
             _d = __file__.replace("\\", "/").rsplit("/", 1)[0]
             if _d and not _d.startswith("/") and ":" not in _d[:3]:
@@ -111,8 +113,21 @@ class Theme:
             self.scene = bytearray(self.cv.w * self.cv.h * 2)
             _f.readinto(self.scene)
             _f.close()
+            import json
+            _sz = json.load(open(_d + "/sizes.json"))
+            _need = ("sb_a", "sb_a_l", "sb_b", "sb_b_l",
+                     "sb_c", "sb_c_l", "pt_a", "pt_b")
+            for _k in _need:
+                _w, _h = _sz[_k]
+                _b = bytearray(_w * _h * 2)
+                _f = open(_d + "/" + _k + ".bin", "rb")
+                _f.readinto(_b)
+                _f.close()
+                self.spr[_k] = (_w, _h, _b)
         except Exception:
-            self.scene = None
+            self.spr = {}   # 贴片不齐 → 只用 scene 直显（v2.1.0 行为）
+            if self.scene is None:
+                self.scene = None
 
     def _build_bg(self):
         """纯黑底 + 静态花云/海草/沙丘（霓虹线条一次烘焙）"""
@@ -233,13 +248,26 @@ class Theme:
         self.jar = []
         self.bubbles = []
         self.bg = None
+        self.scene = None
+        self.spr = {}          # 释放 ~70KB 贴片 + 115KB 背景
 
     # ---------------- 绘制 ----------------
     def draw(self, cv):
         if self.scene is not None:
-            # 直接显示批准图片（位图路径），不再用线条重画角色
             cv.buf[:] = self.scene
-            # 叠加少量动态元素（气泡 + 一只漂动水母），保留生机
+            if self.spr:
+                # v2.2.0：背景位图 + 角色贴片动画（脚底统一贴海床 y≈214）
+                self._patrick_sprite(cv)
+                self._catch_pass()
+                self._sponge_sprite(cv)
+                # 自由水母 + 气泡（保留生机）
+                for j in self.jellies:
+                    if not j["caught"]:
+                        self._jelly(cv, int(j["x"]), int(j["y"]), j["r"], self.t * 0.5 + j["ph"])
+                for b in self.bubbles:
+                    cv.circle(int(b[0]), int(b[1]), int(b[2]), self.c_cyan)
+                return
+            # 贴片缺失 → v2.1.0 回退：整屏位图 + 少量动态元素
             for b in self.bubbles:
                 cv.circle(int(b[0]), int(b[1]), int(b[2]), self.c_cyan)
             jx = 120 + int(s64(self.t * 0.5) * 60)
@@ -249,7 +277,15 @@ class Theme:
         cv.buf[:] = self.bg
         for b in self.bubbles:
             cv.circle(int(b[0]), int(b[1]), int(b[2]), self.c_cyan)
-        # 挥网中段抓最近一只水母
+        self._catch_pass()
+        for j in self.jellies:
+            if not j["caught"]:
+                self._jelly(cv, int(j["x"]), int(j["y"]), j["r"], self.t * 0.5 + j["ph"])
+        self._patrick(cv, 52, 186, self.t)
+        self._spongebob(cv, self.sb_x, 186, self.sb_dir, self.t)
+
+    def _catch_pass(self):
+        """挥网中段抓最近一只水母（位图/矢量分支共用）"""
         tip = self._net_tip()
         if 0.15 < self.swing < 0.45 and not self.caught:
             best = None
@@ -273,23 +309,35 @@ class Theme:
                 self.caught = True
                 self.jar.append(True)
                 self.respawn.append(4.0)
-        for j in self.jellies:
-            if not j["caught"]:
-                self._jelly(cv, int(j["x"]), int(j["y"]), j["r"], self.t * 0.5 + j["ph"])
-        self._patrick(cv, 52, 186, self.t)
-        self._spongebob(cv, self.sb_x, 186, self.sb_dir, self.t)
+
+    def _patrick_sprite(self, cv):
+        """派大星贴片：呼吸两帧 ~600ms 交替，站位 x≈40，脚底贴海床"""
+        k = "pt_a" if (int(self.t / 0.6) & 1) == 0 else "pt_b"
+        w, h, buf = self.spr[k]
+        cv.blit_key(40 - w // 2, 214 - h, buf, w, h)
+
+    def _sponge_sprite(self, cv):
+        """海绵宝宝贴片：走路 a/b 交替、挥网切 c 帧；朝左用水平镜像；脚底贴海床"""
+        if self.swing > 0:
+            k = "sb_c"
+        else:
+            k = "sb_a" if (int(self.walk_ph * 0.5) & 1) == 0 else "sb_b"
+        if self.sb_dir < 0:
+            k += "_l"
+        w, h, buf = self.spr[k]
+        cv.blit_key(int(self.sb_x) - w // 2, 214 - h, buf, w, h)
 
     def _net_tip(self):
-        """网口位置：跟海绵宝宝站位与朝向（抓捕判定用）"""
+        """网口位置（v2.2.0 按 70px 贴片几何重算）：站位 sb_x、脚底 y≈214"""
         d = self.sb_dir
-        hx = self.sb_x + d * 24
-        hy = 186 - 8
+        hx = self.sb_x + d * 16
+        hy = 214 - 46
         if self.swing > 0:
             u = 1.0 - self.swing / 0.9
             ang = -0.35 - s64(u * 3.14159) * 1.05
         else:
             ang = -0.35
-        return (hx + math.cos(ang) * 26 * d, hy + math.sin(ang) * 26)
+        return (hx + math.cos(ang) * 20 * d, hy + math.sin(ang) * 20)
 
     def _jelly(self, cv, x, y, r, ph):
         cd, c = self.c_pink_d, self.c_pink
