@@ -33,7 +33,7 @@ OUT = os.path.join(ROOT, "device", "firmware", "themes", "neon")
 
 TH = 40         # 非黑像素阈值（比 gen_winter.py 的 28 略高：滤掉 AI 图角落的孤立暗噪点）
 PAD = 8         # 统一裁切框外边距
-TARGET_W = 120  # 目标体宽 px（老板要求 110~130）
+TARGET_W = 70   # 目标体宽 px（v2.5.1 老板反馈：120 太大，缩到比小鱼(48x44画布)略大）
 
 
 def bbox_img(im):
