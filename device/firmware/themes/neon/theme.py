@@ -8,6 +8,8 @@
 #    2. 造景预烘焙底部 80 行底图，每帧 4 段 blit（viper 原生码）
 #    3. 鱼 = 区段化精灵 blit（每鱼 ~19 行 × 区段，viper）
 #  运动：目标巡游 / 弧线转向 / 冲刺滑行 / 追食张嘴 / 咀嚼
+#  v2.5.6：滑翔-扇翅交替节奏（扇翅段 2.4~3.4s 真扇+回全速 / 滑翔段 2.6~4.0s
+#          定格平展翼减速到 55%+转向放缓，各鳐时长随机错开）——老板拍板下一档
 #  v2.5.5：鳐鱼外观回第一版正面素材（30 bin，80×59），姿态三招柔化：
 #          扇翅回三帧离散切换 0.9→1.4s / 身体浮沉与扇翅相位锁定 ±1.5px /
 #          转弯减速+蜿蜒 0.25→0.35rad（背视飞毯+翼展行波路线废弃）
@@ -331,19 +333,21 @@ RAY_H = 0
 
 
 class Ray:
-    """v2.5.5 鳐鱼：外观回第一版正面素材（老板认可），姿态在 v2.5.2 基础上
-    三招柔化（背视飞毯+行波路线废弃——老板判"越画越丑、翅膀不会扇"）：
-      1) 扇翅回三帧 a→b→c→b 离散切换（翅膀真扇），节奏 0.9→1.4s 缓扇滑翔；
-      2) 身体浮沉与扇翅相位锁定：下拍(c)身浮、上拍(a)身沉 ±1.5px
-         （v2.5.3 调研成果保留，正面视角同样成立）；
-      3) 转弯减速：角误差越大速度越低（v_eff = SPEED·(1−0.45·|df|/1.2)）——
-         匀速平移的"贴纸感"根源，鱼转弯都收油；蜿蜒幅度 0.25→0.35 rad。
-      路径/姿态档不变：随机目标+TURN 缓动+正弦蜿蜒，5 档俯仰 atan2 选档，
-      朝向 ±4px/s 迟滞镜像。素材 30 bin 统一画布，缺档自动降级平游档。"""
+    """v2.5.6 鳐鱼：滑翔-扇翅交替节奏（老板拍板的下一档）。
+    蝠鲼真实游法 = 扇几下翅推进 → 收力平展双翼滑翔减速 → 再扇。状态机：
+      - 扇翅段（2.4~3.4s）：三帧 a→b→c→b 循环真扇翅，速度缓升回 SPEED，
+        身体浮沉 cos 与扇翅相位锁定 ±1.5px；
+      - 滑翔段（2.6~4.0s）：定格平展双翼帧（b），速度缓降到 55% 滑行，
+        浮沉归零，转向放缓 2.6→1.5rad/s（滑翔大回旋）；
+      - 各鳐扇翅/滑翔时长随机错开，不同步；
+    保留 v2.5.5 全部：第一版正面素材 30bin、随机目标+蜿蜒、5 档俯仰
+    atan2 选档、转弯减速、朝向 ±4px/s 迟滞镜像。缺档自动降级。"""
     FLAP = ("a", "b", "c", "b")
     FLAP_T = 1.4        # 扇翅周期 s（缓扇滑翔节奏，蝠鲼实测 ~0.6Hz）
-    SPEED = 24.0        # 巡航速度 px/s
-    TURN = 2.6          # 转向速率 rad/s（缓动）
+    SPEED = 24.0        # 扇翅推进目标速度 px/s
+    GLIDE_K = 0.55      # 滑翔段速度比例（滑行减速到 55%）
+    TURN = 2.6          # 扇翅段转向速率 rad/s（缓动）
+    TURN_G = 1.5        # 滑翔段转向速率（大回旋）
     X0, X1 = 44, 196    # 画布 80 宽（半宽 40）→ 留 4px 边距
     Y0, Y1 = 44, 164    # 画布 59 高（半高 29）→ 避开河床(y>200)与鱼群密集带
 
@@ -356,8 +360,14 @@ class Ray:
         self.vx = math.cos(self.angle) * self.SPEED   # 平滑速度分量（选姿态用）
         self.vy = math.sin(self.angle) * self.SPEED
         self.dir = -1 if self.vx < 0 else 1
-        self.ph0 = random.uniform(0, self.FLAP_T)     # 扇翅相位基准
-        self.seed = random.uniform(0, 6.28)           # 蜿蜒相位（各鳐错开）
+        self.mode = 1 if random.random() < 0.5 else 0  # 1=扇翅 0=滑翔
+        self.mt = random.uniform(0.0, 1.0)             # 当前模式已持续时长
+        self.t_flap = random.uniform(2.4, 3.4)         # 扇翅段时长（各鳐错开）
+        self.t_glide = random.uniform(2.6, 4.0)        # 滑翔段时长
+        self.fp = random.uniform(0, self.FLAP_T)       # 扇翅相位累计（只在扇翅段走）
+        self.spd = self.SPEED                          # 当前速度（状态机缓变）
+        self.bob = 0.0                                 # 平滑后的身体浮沉
+        self.seed = random.uniform(0, 6.28)            # 蜿蜒相位（各鳐错开）
 
     def _pick(self):
         # 采 4 个安全区内候选点，取离当前位置最远的 → 换目标时偏向远离
@@ -371,6 +381,17 @@ class Ray:
         self.tx, self.ty = best
 
     def update(self, dt, tm):
+        # 滑翔-扇翅状态机（先推进，速度/转向/浮沉都跟当前模式走）
+        self.mt += dt
+        if self.mode:
+            self.fp += dt
+            if self.mt >= self.t_flap:
+                self.mode = 0; self.mt = 0.0
+        elif self.mt >= self.t_glide:
+            self.mode = 1; self.mt = 0.0
+        # 速度缓变：扇翅段回全速推进，滑翔段滑行减速
+        v_tgt = self.SPEED if self.mode else self.SPEED * self.GLIDE_K
+        self.spd += (v_tgt - self.spd) * min(1.0, dt * 1.2)
         dx = self.tx - self.x; dy = self.ty - self.y
         if dx * dx + dy * dy < 64:                # 到达目标（<8px）→ 下一个
             self._pick()
@@ -379,9 +400,10 @@ class Ray:
         df = want - self.angle
         if df > math.pi: df -= 2 * math.pi
         if df < -math.pi: df += 2 * math.pi
-        self.angle += max(-self.TURN * dt, min(self.TURN * dt, df))
+        turn = self.TURN if self.mode else self.TURN_G
+        self.angle += max(-turn * dt, min(turn * dt, df))
         # 转弯减速：急弯收油（|df|≥1.2rad 降到 55%），直道全速
-        v_eff = self.SPEED * (1.0 - 0.45 * min(1.0, abs(df) / 1.2))
+        v_eff = self.spd * (1.0 - 0.45 * min(1.0, abs(df) / 1.2))
         # 轻微正弦蜿蜒：只加在瞬时方向上，大方向仍由缓动转向控制
         a = self.angle + math.sin(tm * 0.9 + self.seed) * 0.35
         # 速度分量平滑（姿态选择用，防瞬变抖动），再积分位移
@@ -395,6 +417,9 @@ class Ray:
         elif self.x > self.X1: self.x = self.X1
         if self.y < self.Y0: self.y = self.Y0
         elif self.y > self.Y1: self.y = self.Y1
+        # 身体浮沉（扇翅段 cos 锁相 ±1.5px，滑翔段归零）——低通防切档跳变
+        tgt = math.cos(self.fp / self.FLAP_T * 6.28318) * 1.5 if self.mode else 0.0
+        self.bob += (tgt - self.bob) * min(1.0, dt * 5.0)
         # 朝向迟滞：|vx|>4px/s 才换向，防止竖直游时镜像抖动
         if self.vx > 4.0:
             self.dir = 1
@@ -404,9 +429,6 @@ class Ray:
     def draw(self, fb):
         if not RAY_FRAMES:
             return
-        fu = (T[0] - self.ph0) / self.FLAP_T
-        # 身体浮沉与扇翅相位锁定（下拍身浮/上拍身沉 ±1.5px）
-        bob = math.cos(fu * 6.28318) * 1.5
         # 俯仰档：tilt = atan2(vy, |vx|*1.5)（同小鱼），限 ±0.30 rad（±17°）
         tilt = math.atan2(self.vy, abs(self.vx) * 1.5 + 0.01)
         if tilt > 0.30: tilt = 0.30
@@ -416,15 +438,19 @@ class Ray:
             ts = ""            # 平游档
         else:
             ts = ("_u" if tilt < 0 else "_d") + ("1" if at < 0.21 else "2")
-        key = "ray_" + self.FLAP[int(fu * 4) % 4] + ts + ("_m" if self.dir > 0 else "")
+        if self.mode:
+            base = "ray_" + self.FLAP[int(self.fp / self.FLAP_T * 4) % 4]
+        else:
+            base = "ray_b"     # 滑翔：平展双翼定格
+        key = base + ts + ("_m" if self.dir > 0 else "")
         fr = RAY_FRAMES.get(key)
         if fr is None:         # 缺俯仰档 → 降级平游档
-            fr = RAY_FRAMES.get("ray_" + self.FLAP[int(fu * 4) % 4])
+            fr = RAY_FRAMES.get(base)
             if fr is None:
                 return
         w, h, buf = fr
         px = int(self.x) - w // 2
-        py = int(self.y) - h // 2 + int(bob)
+        py = int(self.y) - h // 2 + int(self.bob)
         sx0 = 0; sy0 = 0
         if px < 0: sx0 = -px; px = 0
         if py < 0: sy0 = -py; py = 0
