@@ -33,12 +33,12 @@ def dpath(cv, pts, c, halo, closed=False):
         dline(cv, pts[n-1][0], pts[n-1][1], pts[0][0], pts[0][1], c, halo)
 
 
-def fill_poly(cv, pts, c):
+def fill_poly(cv, pts, c, step=2, offset=0):
     """扫描线填充（派大星暗底）"""
     ys = [p[1] for p in pts]
     y0 = int(min(ys)); y1 = int(max(ys))
     n = len(pts)
-    for yy in range(y0, y1 + 1, 2):
+    for yy in range(y0 + offset, y1 + 1, step):
         xs = []
         for i in range(n):
             a = pts[i]
@@ -307,7 +307,7 @@ class Theme:
         body = [(cx-w+2, cy-h), (cx+w-2, cy-h), (cx+w, cy-h+2),
                 (cx+w, cy+h-2), (cx+w-2, cy+h), (cx-w+2, cy+h),
                 (cx-w, cy+h-2), (cx-w, cy-h+2)]
-        fill_poly(cv, body, cd)
+        fill_poly(cv, body, cd, 2, int(self.t) & 1)
         dpath(cv, body, c, cd, closed=True)
         # 洞洞：圆环（AI 素材里海绵的立体感主要来自这些洞）
         for (hx, hy, r) in ((cx-10,cy-11,3),(cx+7,cy-12,2),(cx-5,cy-2,2),
@@ -365,39 +365,39 @@ class Theme:
             cv.line(tx, ty, gx, gy, self.c_cyan)
 
     def _patrick(self, cv, x, y, t):
-        """AI 素材造型：圆角五角海星 + 绿花短裤，站在海绵宝宝旁边"""
+        """按真实帧+AI素材B：圆润五角海星、绿花短裤、大笑，站在左侧"""
         c, cd = self.c_pink, self.c_pink_d
         bob = int(abs(s64(t * 1.3)) * 3)
         cx, cy = x, y + bob
+        # 圆润五角：头顶一叶、左右斜上两叶(手臂)、左右下两叶(脚)，用平滑半径
         pts = []
-        for i in range(16):
-            a = -1.5708 + TWO_PI * i / 16
-            rr = 24.0 * (0.68 + 0.32 * math.cos(5 * (a + 1.5708)))
-            pts.append((int(cx + math.cos(a) * rr), int(cy + math.sin(a) * rr * 0.94)))
-        fill_poly(cv, pts, cd)
+        for i in range(20):
+            a = -1.5708 + TWO_PI * i / 20
+            rr = 22.0 * (0.70 + 0.30 * math.cos(5 * (a + 1.5708)))
+            pts.append((int(cx + math.cos(a) * rr * 0.88), int(cy + math.sin(a) * rr * 1.22)))
+        fill_poly(cv, pts, cd, 2, int(self.t) & 1)
         dpath(cv, pts, c, cd, closed=True)
-        blink = s64(t * 0.4 + 2.0) > 0.7
-        for ex in (cx-5, cx+5):
+        # 脸（真实帧里两眼一高一低、大张笑）
+        blink = s64(t * 0.4 + 2.0) > 0.75
+        for ex, ey in ((cx-5, cy-9), (cx+5, cy-5)):
             if blink:
-                dpath(cv, [(ex-3, cy-6), (ex, cy-4), (ex+3, cy-6)], c, cd)
+                dpath(cv, [(ex-3, ey), (ex, ey+2), (ex+3, ey)], c, cd)
             else:
-                cv.circle(ex, cy-6, 3, self.c_cyan_d)
-                cv.circle(ex, cy-6, 3, self.c_white)
-                cv.px(ex+1, cy-6, self.c_coal)
-        dpath(cv, [(cx-8, cy+1), (cx-3, cy+6), (cx+3, cy+6), (cx+8, cy+1)], c, cd)
-        dline(cv, cx-13, cy+7, cx+13, cy+7, self.c_green, self.c_green_d)
-        dline(cv, cx-12, cy+15, cx+12, cy+15, self.c_green, self.c_green_d)
-        dline(cv, cx-13, cy+7, cx-12, cy+15, self.c_green, self.c_green_d)
-        dline(cv, cx+13, cy+7, cx+12, cy+15, self.c_green, self.c_green_d)
+                cv.circle(ex, ey, 3, self.c_cyan_d)
+                cv.circle(ex, ey, 3, self.c_white)
+                cv.px(ex+1, ey, self.c_coal)
+        dpath(cv, [(cx-9, cy+1), (cx-4, cy+7), (cx+4, cy+7), (cx+9, cy+1)], c, cd)
+        # 绿花短裤（真实帧：紫花）
+        dline(cv, cx-13, cy+8, cx+13, cy+8, self.c_green, self.c_green_d)
+        dline(cv, cx-12, cy+16, cx+12, cy+16, self.c_green, self.c_green_d)
+        dline(cv, cx-13, cy+8, cx-12, cy+16, self.c_green, self.c_green_d)
+        dline(cv, cx+13, cy+8, cx+12, cy+16, self.c_green, self.c_green_d)
         for fx in (cx-8, cx, cx+8):
-            cv.px(fx, cy+11, self.c_orange)
-            cv.px(fx+1, cy+10, self.c_orange)
-            cv.px(fx-1, cy+12, self.c_orange)
-        for sgn in (-1, 1):
-            hy = cy - 14 + int(s64(t * 1.5 + sgn) * 4)
-            dline(cv, cx + sgn*18, cy - 2, cx + sgn*24, hy, c, cd)
-            cv.circle(cx + sgn*24, hy, 2, c)
-        lift = int(abs(s64(t * 1.3)) * 5)
-        dline(cv, cx-4, cy+15, cx-8, cy+23 - lift, c, cd)
-        dline(cv, cx+4, cy+15, cx+8, cy+23, c, cd)
+            cv.px(fx, cy+12, self.c_orange)
+            cv.px(fx+1, cy+11, self.c_orange)
+            cv.px(fx-1, cy+13, self.c_orange)
+        # 双脚轻晃（原地蹦）
+        lift = int(abs(s64(t * 1.3)) * 4)
+        dline(cv, cx-5, cy+16, cx-9, cy+23 - lift, c, cd)
+        dline(cv, cx+5, cy+16, cx+9, cy+23, c, cd)
 
