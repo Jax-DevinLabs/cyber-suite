@@ -444,10 +444,10 @@ class Theme:
         self.corals = [{"x": 70, "type": 0}, {"x": 205, "type": 1}]
         self.fish = []
         global _FISH_LIST
-        # 初始生物：3 条鱼（颜色不重复）+ 2 只水母（不同色）+ 海马/海星/螃蟹
-        kinds = ["fish_0", "fish_1", "jelly_0", "jelly_1", "seahorse", "star", "crab", "ray"]
-        conf = [(55, 55), (150, 45), (165, 95), (85, 120),
-                (75, 150), (190, 128), (115, 196), (45, 75)]
+        # 初始生物（按已批准的 neon_tank 设定图）：2 鱼 + 2 水母 + 海马/海星/螃蟹，去掉鳐鱼
+        kinds = ["fish_0", "fish_1", "jelly_0", "jelly_1", "seahorse", "star", "crab"]
+        conf = [(70, 52), (168, 60), (118, 92), (192, 118),
+                (150, 158), (88, 186), (172, 200)]
         for i, k in enumerate(kinds):
             self.fish.append(Fish(k, conf[i][0], conf[i][1], i))
         _FISH_LIST = self.fish
