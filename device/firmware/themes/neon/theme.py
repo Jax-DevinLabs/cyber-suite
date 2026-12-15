@@ -328,22 +328,23 @@ RAY_H = 0
 
 
 class Ray:
-    """v2.5.2 鳐鱼：姿态自由化（老板反馈：只会水平游太僵硬，要像鱼一样
-    上下左右自由游）。小鱼的"自然感"由两件事构成，这里原样搬过来：
-      1) 自由巡航路径：随机目标点（采 4 候选取最远，防原地打转）+ 速度向量
-         缓动转向（TURN rad/s）+ 正弦蜿蜒——轨迹是连续弧线，能上能下能斜；
-      2) 姿态跟随速度：素材预烘 5 档俯仰（±8.5°/±17°，头随移动方向抬/压），
-         运行时按速度方向 atan2 选档（同小鱼 tilt 逻辑：tilt=atan2(vy,|vx|*1.5)）。
-         侧视图不做 ±90° 整体旋转（会"躺平"），俯仰限 ±17°，观感自然；
-      - 朝向按水平分量镜像（带 ±4px/s 迟滞防抖）：头朝左正向帧 / 朝右 _m；
-      - 扇翅 a→b→c→b 0.9s；多条鳐鱼（add kind=ray 最多 3 条）各体独立。
+    """v2.5.3 鳐鱼：背视"飞毯"素材 + 鸟式缓扇滑翔（老板四轮反馈定稿方向）。
+    调研结论（蝠鲼真实游动）：像鸟一样扇动两只三角胸鳍上下起伏推进，
+    扇一次滑翔一段，节奏缓慢优雅；翅上挑时身体微沉、下拍时微浮（文献实测）。
+    素材改为正背视（菱形盘+双头鳍犄角+鞭尾，头朝左，两翅同时可见），
+    三相位：a=上拍收翅 / b=平展滑翔 / c=下拍压翅；±17° 旋转语义=转弯侧倾。
+      - 路径：随机目标点（采 4 候选取最远）+ TURN 缓动转向 + 正弦蜿蜒；
+      - 侧倾档：tilt=atan2(vy,|vx|*1.5) 限 ±17°，随速度方向实时选档；
+      - 朝向按水平分量镜像（±4px/s 迟滞防抖）；
+      - 扇翅 a→b→c→b 周期 2.0s（缓扇+滑翔的从容感），身体随扇翅反相
+        浮沉 ±1.5px（上拍微沉/下拍微浮，对齐文献观测）。
     素材 30 bin 统一画布（RAY_W/RAY_H 从 sizes.json 读），缺档自动降级。"""
     FLAP = ("a", "b", "c", "b")
-    FLAP_T = 0.9        # 扇翅周期 s（四姿态各 0.225s）
+    FLAP_T = 2.0        # 扇翅周期 s（四姿态各 0.5s，缓扇+滑翔）
     SPEED = 24.0        # 巡航速度 px/s
     TURN = 2.6          # 转向速率 rad/s（缓动）
-    X0, X1 = 44, 196    # 画布 80 宽（半宽 40）→ 留 4px 边距
-    Y0, Y1 = 44, 164    # 画布 59 高（半高 29）→ 避开河床(y>200)与鱼群密集带
+    X0, X1 = 44, 196    # 画布 84 宽（半宽 42）→ 留 2px 边距
+    Y0, Y1 = 44, 160    # 画布 75 高（半高 37）→ 底缘最深 197，避开河床(y>200)
 
     def __init__(self, x, y):
         self.x = float(x)
@@ -400,8 +401,11 @@ class Ray:
     def draw(self, fb):
         if not RAY_FRAMES:
             return
-        ph = int((T[0] - self.ph0) / self.FLAP_T * 4) % 4
-        # 俯仰档：tilt = atan2(vy, |vx|*1.5)（同小鱼），限 ±0.30 rad（±17°）
+        fu = (T[0] - self.ph0) / self.FLAP_T
+        ph = int(fu * 4) % 4
+        # 身体反相浮沉：翅上拍(a)微沉、下拍(c)微浮，幅度 ±1.5px（文献观测）
+        bob = -math.cos(fu * 6.28318) * 1.5
+        # 侧倾档：tilt = atan2(vy, |vx|*1.5)（同小鱼），限 ±0.30 rad（±17°）
         tilt = math.atan2(self.vy, abs(self.vx) * 1.5 + 0.01)
         if tilt > 0.30: tilt = 0.30
         elif tilt < -0.30: tilt = -0.30
@@ -412,13 +416,13 @@ class Ray:
             ts = ("_u" if tilt < 0 else "_d") + ("1" if at < 0.21 else "2")
         key = "ray_" + self.FLAP[ph] + ts + ("_m" if self.dir > 0 else "")
         fr = RAY_FRAMES.get(key)
-        if fr is None:         # 缺俯仰档 → 降级平游档
+        if fr is None:         # 缺侧倾档 → 降级平游档
             fr = RAY_FRAMES.get("ray_" + self.FLAP[ph])
             if fr is None:
                 return
         w, h, buf = fr
         px = int(self.x) - w // 2
-        py = int(self.y) - h // 2
+        py = int(self.y) - h // 2 + int(bob)
         sx0 = 0; sy0 = 0
         if px < 0: sx0 = -px; px = 0
         if py < 0: sy0 = -py; py = 0

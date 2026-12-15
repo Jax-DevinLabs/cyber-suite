@@ -1,31 +1,31 @@
 # -*- coding: utf-8 -*-
-"""gen_ray.py —— 霓虹主题 v2.4.1 鳐鱼贴片烘焙（侧视图重制版）
+"""gen_ray.py —— 霓虹主题 v2.5.3 鳐鱼贴片烘焙（正背视重制版）
 
-老板反馈：v2.4.0 的鳐鱼是"正面朝镜头"，看起来像竖着游；
-改用侧视图——从屏幕看过去侧着水平游动，两翅上下扇动，像鱼一样游。
+老板三轮反馈否掉侧视图（驼帆不像蝠鲼、无菱形盘、头像怪物）。
+改用正背视（俯视"飞毯"）——无人机航拍标志画面，菱形盘+对开三角翅一眼可读。
 
-输入（device/docs/ref/sprites_ray/，16:9 纯黑底霓虹线稿，头朝左、水平游姿）：
-  ray_side_a.png 两翅上扬（上拍相位）
-  ray_side_b.png 两翅放平（中间相位）
-  ray_side_c.png 两翅下拍（下压相位）
-  （旧正面素材 ray_a/b/c.png 保留作画风参考，不再使用）
+输入（device/docs/ref/sprites_ray/，16:9 纯黑底霓虹线稿，正背视、头朝左）：
+  ray_top_a.png 双翅上扬后收（上拍相位，轮廓变窄）
+  ray_top_b.png 双翅平展（滑翔相位，标准菱形飞毯）
+  ray_top_c.png 双翅下压（下拍相位，前缘弓形外弓、轮廓略宽）
+  （旧侧视素材 ray_side_a/b/c.png 保留作参考，不再使用）
 
 做法（沿用统一裁切框工艺，注册对齐最重要）：
 1) 三帧各自实测非黑 bbox，取并集 + 8px 边距 = 统一裁切框
-   （三帧为同一底图编辑生成，躯干/头/尾位置一致，只有翅膀角度不同）
-2) 同一缩放系数把统一裁切框缩到体宽 120px（老板要求 110~130）
+   （后两帧以第一帧为底图编辑生成，躯干/头/尾位置一致，只有翅膀形态不同）
+2) 同一缩放系数把统一裁切框缩到体宽 TARGET_W
 3) 右下角水印兜底抹黑（ImageGen 会盖 "AI生成 WORKBUDDY" 角标）
 4) RGB565 大端（黑=0x0000，_fast_blit_add 加色天然透明），
    另存水平镜像 _m 帧（掉头换向用）
 
 产物（device/firmware/themes/neon/）：
-  ray_a/ray_b/ray_c.bin + ray_a_m/ray_b_m/ray_c_m.bin + sizes.json（w/h）
-  硬约束：6 个 bin 同一 (w,h)，theme.py 用同一 w*h 读全部 6 帧。
+  ray_a/ray_b/ray_c.bin × 5 档俯仰 × 镜像 = 30 个 bin + sizes.json（w/h）
+  硬约束：30 个 bin 同一 (w,h)。
 """
 import json
 import os
 
-from PIL import Image
+from PIL import Image, ImageFilter
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 SRC = os.path.join(ROOT, "device", "docs", "ref", "sprites_ray")
@@ -72,6 +72,37 @@ def wipe_watermark(im):
     return im
 
 
+def black_point(im, bp=40):
+    """黑场色阶：亮度 <= bp 的像素压成纯黑，以上按 0~255 线性拉伸。
+    正背视 a 帧底图编辑后带亮度<=39 的灰纱和原翼重影，
+    加色混合下会烘成灰框，必须裁掉；霓虹主线亮度远高于 bp 不受影响。"""
+    px = im.load()
+    w, h = im.size
+    k = 255.0 / (255 - bp)
+    for y in range(h):
+        for x in range(w):
+            r, g, b = px[x, y]
+            px[x, y] = (max(0, int((r - bp) * k)),
+                        max(0, int((g - bp) * k)),
+                        max(0, int((b - bp) * k)))
+    return im
+
+
+def neon_boost(im, floor=16, gain=2.8):
+    """霓虹提亮曲线：黑保持纯黑，线稿（含缩放后变暗的亚像素线）拉到接近
+    满亮度——2026px 源图缩到 84px 后线条能量被摊薄成暗灰，不提亮会在
+    加色混合下若隐若现（老板看板实测：鳐鱼像影子）。"""
+    lut = [min(255, int(max(0, i - floor) * gain)) for i in range(256)]
+    return im.point(lut * 3)
+
+
+def thicken(im, mf=15):
+    """线稿加粗：源图线宽 ~7px，缩到 84px 后只剩 0.5px（亚像素稀点）。
+    MaxFilter 在源分辨率上把线加粗 ~15px → 终图 ~1.4px 实线，
+    平均亮度从 73 拉到 172（与鱼/水母同量级）。尾鞭/犄角同步加粗，霓虹风无害。"""
+    return im.filter(ImageFilter.MaxFilter(mf))
+
+
 def to565(im):
     """RGB888 → RGB565 大端 bytes"""
     im = im.convert("RGB")
@@ -90,14 +121,15 @@ def to565(im):
 
 def main():
     os.makedirs(OUT, exist_ok=True)
-    frames = ("ray_side_a", "ray_side_b", "ray_side_c")
-    out_names = {"ray_side_a": "ray_a", "ray_side_b": "ray_b", "ray_side_c": "ray_c"}
+    frames = ("ray_top_a", "ray_top_b", "ray_top_c")
+    out_names = {"ray_top_a": "ray_a", "ray_top_b": "ray_b", "ray_top_c": "ray_c"}
 
     # ---- 0) 先抹水印，bbox 也对抹黑后的图测（防止水印污染统一裁切框）----
     imgs = {}
     for name in frames:
         im = Image.open(os.path.join(SRC, name + ".png")).convert("RGB")
-        imgs[name] = wipe_watermark(im)
+        im = wipe_watermark(im)
+        imgs[name] = black_point(im)
 
     # ---- 1) 实测各帧 bbox，取并集 + 边距 = 统一裁切框 ----
     boxes = {}
@@ -122,7 +154,8 @@ def main():
     # ---- 3) 每帧 × 5 档俯仰旋转，pad 到统一画布（30 bin 同一 (w,h)）----
     flats = []
     for name in frames:
-        im = imgs[name].crop(crop).resize((tw, th), Image.LANCZOS)
+        im = thicken(imgs[name].crop(crop))          # 源分辨率上加粗线稿
+        im = neon_boost(im.resize((tw, th), Image.LANCZOS))
         flats.append((name, im))
     rots = []   # (name, suffix, rotated_im)
     for name, im in flats:
