@@ -96,6 +96,9 @@ class Theme:
         self.swing = 0.0
         self.caught = False
         self.respawn = []
+        self.sb_x = 84.0          # 海绵宝宝在沙地上的位置（左右来回走）
+        self.sb_dir = 1           # 朝向：1 朝右 / -1 朝左
+        self.walk_ph = 0.0        # 走路循环相位（随实际移动距离累计）
         self.t = 0.0
         self._build_bg()
 
@@ -138,6 +141,27 @@ class Theme:
         k = dt / 40.0
         ds = dt / 1000.0
         self.t += k
+        # ---- 海绵宝宝左右来回走（挥网时停下）----
+        if self.swing <= 0:
+            moved = self.sb_dir * 0.95 * k
+            self.sb_x += moved
+            self.walk_ph += abs(moved) * 0.5
+            if self.sb_x < 58:
+                self.sb_x = 58.0
+                self.sb_dir = 1
+            elif self.sb_x > 140:
+                self.sb_x = 140.0
+                self.sb_dir = -1
+            # 水母在正前方附近 → 自动挥网（按钮也能手动挥）
+            for j in self.jellies:
+                if j["caught"]:
+                    continue
+                dx = j["x"] - self.sb_x
+                if abs(dx) < 62 and 0 < dx * self.sb_dir and abs(j["y"] - 150) < 60:
+                    self.sb_dir = 1 if dx > 0 else -1
+                    self.swing = 0.9
+                    self.caught = False
+                    break
         if self.swing > 0:
             self.swing -= ds
         rs = []
@@ -230,15 +254,21 @@ class Theme:
         for j in self.jellies:
             if not j["caught"]:
                 self._jelly(cv, int(j["x"]), int(j["y"]), j["r"], self.t * 0.5 + j["ph"])
-        self._patrick(cv, 192, 210, self.t)
-        self._spongebob(cv, 82, 154, self.t)
+        self._patrick(cv, 198, 190, self.t)
+        self._spongebob(cv, self.sb_x, 186, self.sb_dir, self.t)
         self._jar(cv, 10, 12)
 
     def _net_tip(self):
-        """与 _patrick 举起的网口一致（抓捕判定用）：派大星在右，网举向左上"""
-        bob = int(s64(self.t * 1.15) * 3)
-        lift = int(s64(self.t * 1.1 + 1.2) * 7)
-        return (176 - 48, 200 + bob - 36 + lift)
+        """网口位置：跟海绵宝宝站位与朝向（抓捕判定用）"""
+        d = self.sb_dir
+        hx = self.sb_x + d * 24
+        hy = 186 - 8
+        if self.swing > 0:
+            u = 1.0 - self.swing / 0.9
+            ang = -0.35 - s64(u * 3.14159) * 1.05
+        else:
+            ang = -0.35
+        return (hx + math.cos(ang) * 26 * d, hy + math.sin(ang) * 26)
 
     def _jelly(self, cv, x, y, r, ph):
         cd, c = self.c_pink_d, self.c_pink
@@ -268,18 +298,17 @@ class Theme:
             cv.line(jx - 1, jy, jx + 1, jy, self.c_pink)
             cv.line(jx, jy + 1, jx, jy + 2, self.c_pink)
 
-    def _spongebob(self, cv, x, y, t):
-        """原版动作：双手举起、原地蹦跳的小跑（网兜由派大星拿）"""
+    def _spongebob(self, cv, x, y, d, t):
+        """经典动作：在沙地上左右来回走，单手举网，走到水母跟前挥网"""
         c, cd = self.c_yellow, self.c_yellow_d
-        bob = int(s64(t * 1.6) * 3)
-        cx, cy = x, y + bob
+        bob = int(abs(s64(self.walk_ph)) * 2)
+        cx, cy = int(x), y + bob
         w, h = 18, 21
         dpath(cv, [(cx-w+2, cy-h), (cx+w-2, cy-h), (cx+w, cy-h+2),
                    (cx+w, cy+h-2), (cx+w-2, cy+h), (cx-w+2, cy+h),
                    (cx-w, cy+h-2), (cx-w, cy-h+2)], c, cd, closed=True)
         for (hx, hy, r) in ((cx-10,cy-10,2),(cx+8,cy-11,2),(cx-6,cy+1,2),(cx+10,cy+5,1)):
             cv.circle(hx, hy, r, cd)
-        # 大眼睛（蓝瞳）+ 大笑龅牙
         for ex in (cx-6, cx+6):
             cv.circle(ex, cy-7, 5, self.c_cyan_d)
             cv.circle(ex, cy-7, 5, self.c_white)
@@ -290,73 +319,77 @@ class Theme:
             cv.line(tx, cy+7, tx, cy+10, self.c_white)
             cv.line(tx+2, cy+7, tx+2, cy+10, self.c_white)
             cv.line(tx, cy+10, tx+2, cy+10, self.c_white)
-        # 衬衫 / 红领带 / 短裤
         cv.line(cx-w, cy+10, cx+w, cy+10, self.c_white)
         dline(cv, cx-w, cy+13, cx+w, cy+13, self.c_orange, self.c_orange_d)
         dline(cv, cx-2, cy+11, cx+2, cy+11, self.c_red, cd)
         dline(cv, cx+2, cy+11, cx, cy+15, self.c_red, cd)
-        # 双手举到头两侧（参考画面里的兴奋姿态，三指手）
-        for sgn in (-1, 1):
-            hx = cx + sgn * (w + 9)
-            hy = cy - 13 + int(s64(t * 1.6 + sgn) * 3)
-            dline(cv, cx + sgn*w, cy, hx, hy, c, cd)
-            for k in (-2, 0, 2):
-                cv.line(hx + sgn*k, hy, hx + sgn*(k+1), hy - 3, c)
-        # 小跑腿
-        st = s64(t * 2.1)
+        # 走路腿（随 walk_ph 交替迈步）
+        st = s64(self.walk_ph * 2.2)
         for sgn in (-1, 1):
             kx = cx + sgn*8
-            fx = kx + int(st * 5 * sgn)
-            dline(cv, kx, cy+h-3, fx, cy+h+11, c, cd)
-            dline(cv, fx-3, cy+h+11, fx+3, cy+h+11, self.c_white, self.c_cyan_d)
+            fx = kx + int(st * 6 * sgn)
+            lift = int(abs(st) * 3 * sgn)
+            dline(cv, kx, cy+h-3, fx, cy+h+10 - lift, c, cd)
+            dline(cv, fx-3, cy+h+10 - lift, fx+3, cy+h+10 - lift, self.c_white, self.c_cyan_d)
+        # 后手（身侧）+ 前手举网
+        dline(cv, cx - d*w, cy, cx - d*(w+7), cy+6, c, cd)
+        hx = cx + d*(w+6)
+        hy = cy - 9
+        if self.swing > 0:
+            u = 1.0 - self.swing / 0.9
+            ang = -0.35 - s64(u * 3.14159) * 1.05
+        else:
+            ang = -0.35 + s64(t * 0.9) * 0.08
+        px_, py_ = hx + d*int(math.cos(ang)*10), hy + int(math.sin(ang)*10)
+        dline(cv, hx, hy, px_, py_, c, cd)
+        tx = int(px_ + d*math.cos(ang)*24)
+        ty = int(py_ + math.sin(ang)*24)
+        dline(cv, px_, py_, tx, ty, self.c_orange, self.c_orange_d)
+        pts = []
+        for i in range(11):
+            a = TWO_PI * i / 10
+            pts.append((tx + int(math.cos(a) * 8), ty + int(math.sin(a) * 7)))
+        dpath(cv, pts, self.c_white, self.c_cyan_d, closed=True)
+        for gx in (-4, 0, 4):
+            cv.line(tx+gx, ty-4, tx+gx, ty+4, self.c_cyan)
+        if self.swing > 0.3:
+            gx = px_ + d*int(math.cos(ang + 0.9)*24)
+            gy = py_ + int(math.sin(ang + 0.9)*24)
+            cv.line(tx, ty, gx, gy, self.c_cyan)
 
     def _patrick(self, cv, x, y, t):
-        """原版姿态：竖长五角海星 + 绿花短裤 + 左手举网、右手张开"""
+        """背景里为海绵宝宝加油：蹦跳 + 双手上下挥（不拿网）"""
         c, cd = self.c_pink, self.c_pink_d
-        bob = int(s64(t * 1.15) * 3)
-        cx, cy = 176, 200 + bob
-        # 竖长五角海星（头尖、两臂、两腿）
-        # 竖长圆钝五角：一叶朝上（头），两叶向左右（手），两叶朝下（脚）
+        bob = int(abs(s64(t * 1.3)) * 4)
+        cx, cy = x, y + bob
         pts = []
         for i in range(16):
             a = -1.5708 + TWO_PI * i / 16
-            rr = 22.0 * (0.66 + 0.34 * math.cos(5 * (a + 1.5708)))
-            pts.append((int(cx + math.cos(a) * rr * 0.86), int(cy + math.sin(a) * rr * 1.34)))
+            rr = 20.0 * (0.66 + 0.34 * math.cos(5 * (a + 1.5708)))
+            pts.append((int(cx + math.cos(a) * rr * 0.86), int(cy + math.sin(a) * rr * 1.30)))
         fill_poly(cv, pts, cd)
         dpath(cv, pts, c, cd, closed=True)
-        # 两只靠近的眼 + 大笑嘴（眨眼交替）
-        blink = s64(t * 0.35 + 2.0) > 0.82
+        blink = s64(t * 0.4 + 2.0) > 0.7
         for ex in (cx-4, cx+4):
             if blink:
-                dpath(cv, [(ex-3, cy-10), (ex, cy-8), (ex+3, cy-10)], c, cd)
+                dpath(cv, [(ex-3, cy-8), (ex, cy-6), (ex+3, cy-8)], c, cd)
             else:
-                cv.circle(ex, cy-10, 3, self.c_cyan_d)
-                cv.circle(ex, cy-10, 3, self.c_white)
-                cv.px(ex+1, cy-10, self.c_coal)
-        dpath(cv, [(cx-8, cy-2), (cx-4, cy+4), (cx+4, cy+4), (cx+8, cy-2)], c, cd)
-        # 绿花短裤
-        dline(cv, cx-12, cy+8, cx+12, cy+8, self.c_green, self.c_green_d)
-        dline(cv, cx-11, cy+16, cx+11, cy+16, self.c_green, self.c_green_d)
-        dline(cv, cx-12, cy+8, cx-11, cy+16, self.c_green, self.c_green_d)
-        dline(cv, cx+12, cy+8, cx+11, cy+16, self.c_green, self.c_green_d)
-        for fx in (cx-7, cx, cx+7):
-            cv.px(fx, cy+12, self.c_cyan)
-            cv.px(fx+1, cy+11, self.c_cyan)
-            cv.px(fx-1, cy+13, self.c_cyan)
-        # 左手（画面左）高举网兜，右手张开
-        lift = int(s64(t * 1.1 + 1.2) * 7)
-        hx, hy = cx-30, cy-24+lift
-        cv.line(cx-22, cy-5, hx, hy, c)
-        nx, ny = cx-48, cy-36+lift
-        dline(cv, hx, hy, nx, ny, self.c_orange, self.c_orange_d)
-        for rr in (9,):
-            ep = []
-            for i in range(9):
-                a = TWO_PI * i / 8
-                ep.append((nx + int(math.cos(a)*rr), ny + int(math.sin(a)*(rr-1))))
-            dpath(cv, ep, self.c_white, self.c_cyan_d)
-        for gx in (-5, -1, 3):
-            cv.line(nx+gx, ny-5, nx+gx, ny+5, self.c_cyan)
-        cv.line(cx+22, cy-5, cx+30, cy-12, c)
-        cv.line(cx+30, cy-12, cx+33, cy-15, c)
-
+                cv.circle(ex, cy-8, 3, self.c_cyan_d)
+                cv.circle(ex, cy-8, 3, self.c_white)
+                cv.px(ex+1, cy-8, self.c_coal)
+        dpath(cv, [(cx-7, cy-1), (cx-3, cy+4), (cx+3, cy+4), (cx+7, cy-1)], c, cd)
+        dline(cv, cx-11, cy+6, cx+11, cy+6, self.c_green, self.c_green_d)
+        dline(cv, cx-10, cy+14, cx+10, cy+14, self.c_green, self.c_green_d)
+        dline(cv, cx-11, cy+6, cx-10, cy+14, self.c_green, self.c_green_d)
+        dline(cv, cx+11, cy+6, cx+10, cy+14, self.c_green, self.c_green_d)
+        for fx in (cx-6, cx, cx+6):
+            cv.px(fx, cy+10, self.c_cyan)
+            cv.px(fx+1, cy+9, self.c_cyan)
+            cv.px(fx-1, cy+11, self.c_cyan)
+        for sgn in (-1, 1):
+            hy = cy - 16 + int(s64(t * 1.5 + sgn) * 4)
+            dline(cv, cx + sgn*16, cy - 2, cx + sgn*22, hy, c, cd)
+            cv.circle(cx + sgn*22, hy, 2, c)
+        lift = int(abs(s64(t * 1.3)) * 5)
+        dline(cv, cx-4, cy+14, cx-8, cy+22 - lift, c, cd)
+        dline(cv, cx+4, cy+14, cx+8, cy+22, c, cd)
