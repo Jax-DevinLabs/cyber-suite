@@ -1,17 +1,23 @@
 # -*- coding: utf-8 -*-
-"""gen_winter.py —— 冬季圣诞主题 v2.3.0 素材生成（一次性脚本）
+"""gen_winter.py —— 冬季圣诞主题 v2.4.0 素材生成（一次性脚本）
 
 输入（device/docs/ref/sprites_xmas/，1024×1024 纯黑底 PNG）：
-  bg_winter.png   无角色背景（左教堂房群 / 中央大圣诞树 / 右侧雪人 C 位空地）
-  snowman.png     大雪人（白身橙鼻红围巾红帽）
-  sleigh_a/b.png  横向飞行队两帧（鹿腿换相）
+  bg_winter_v2.png  无树无雪花背景（教堂房群原位 / 月 / 雪堆线 / 右 1/4 雪人空地）
+  tree_sway_a/b/c.png  同一棵树三帧（a 左摆 / b 正立 / c 右摆 ±2°，含树顶金星/挂饰/树干）
+  snowman.png       大雪人（白身橙鼻红围巾红帽）
+  sleigh_a/b.png    横向飞行队两帧（鹿腿换相）
 
 输出（device/firmware/themes/winter/）：
-  bg_0/bg_1/bg_2.bin   240×240 RGB565 大端背景三帧（树摆 -1.4°/0°/+1.4°，绕树干基部）
-  snowman.bin          雪人贴片（高 88px）
-  sleigh_a/sleigh_b.bin 雪橇队贴片（宽 95px）
-  sizes.json           每个 bin 的 w×h（另附 tree_star 树顶星坐标）
+  bg.bin            240×240 RGB565 大端背景单帧（树不再烘进背景，废除 v2.3.0 三帧旋转）
+  tree_a/b/c.bin    树贴片三帧：统一裁切窗口（各帧以自身树干基部锚点对齐 b 帧
+                    锚点 (509,921)），统一缩放到树高约 112px —— 三帧裁出的树干
+                    基部落在本贴片同一像素位，blit 时钉死在雪堆线上不跳
+  snowman.bin       雪人贴片（高 88px）
+  sleigh_a/b.bin    雪橇队贴片（宽 95px）
+  sizes.json        每个 bin 的 w×h；tree_anchor=树锚点在贴片内坐标（三帧统一）；
+                    tree_star=三帧树顶金星在贴片内坐标（星闪随摆动微移）
 
+树干基部锚点（1024 空间，美工提供）：a(515,919) b(509,921) c(507,921)。
 键色：纯黑底 → RGB565 后 0x0000，blit_key(key=0) 透明。
 """
 import json
@@ -24,9 +30,19 @@ SPR = os.path.join(ROOT, "device", "docs", "ref", "sprites_xmas")
 OUT = os.path.join(ROOT, "device", "firmware", "themes", "winter")
 
 TH = 28          # 像素包围盒阈值
-SWING = 1.4      # 树摆角度（度）
 SNOWMAN_H = 88   # 雪人贴片目标高
 SLEIGH_W = 95    # 雪橇贴片目标宽
+
+TREE_H = 112         # 树贴片目标高（树顶到树干基部）
+WIN_CX = 280         # 统一裁切窗口：锚点距左右缘（1024 空间）
+WIN_TOP = 830        # 锚点距窗口上缘
+WIN_BOT = 60         # 锚点距窗口下缘
+# 树干基部锚点（1024 空间）
+ANCHORS = {
+    "tree_a": (515, 919),
+    "tree_b": (509, 921),
+    "tree_c": (507, 921),
+}
 
 
 def bbox_of(im, th=TH):
@@ -61,67 +77,75 @@ def to565(im):
     return bytes(out)
 
 
+def star_centroid(im, top_y, y_lim):
+    """树冠上方金星像素质心（金色：亮且偏暖）"""
+    px = im.load()
+    sx = sy = n = 0
+    for y in range(top_y, y_lim):
+        for x in range(im.width):
+            r, g, b = px[x, y]
+            if r > 150 and g > 120 and b < 130 and r > b + 40:
+                sx += x; sy += y; n += 1
+    return (sx / n, sy / n, n) if n else None
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     sizes = {}
 
-    # ---- 背景三帧（树摆） ----
-    bg = Image.open(os.path.join(SPR, "bg_winter.png")).convert("RGB")
+    # ---- 背景单帧（无树：树全部走贴片层） ----
+    bg = Image.open(os.path.join(SPR, "bg_winter_v2.png")).convert("RGB")
     bg = bg.resize((240, 240), Image.LANCZOS)
-    px = bg.load()
+    raw = to565(bg)
+    assert len(raw) == 240 * 240 * 2
+    with open(os.path.join(OUT, "bg.bin"), "wb") as f:
+        f.write(raw)
+    sizes["bg"] = [240, 240]
+    print("  -> bg.bin  240x240  %d bytes（单帧，无树）" % len(raw))
 
-    # 树区域 = 绿色像素集合的 bbox（松绿霓虹：g 明显高于 r/b）
-    gx0, gy0, gx1, gy1 = 240, 240, -1, -1
-    for y in range(240):
-        for x in range(240):
-            r, g, b = px[x, y]
-            if g > 80 and g > r + 25 and g > b + 25:
-                if x < gx0: gx0 = x
-                if x > gx1: gx1 = x
-                if y < gy0: gy0 = y
-                if y > gy1: gy1 = y
-    print("绿像素（树）bbox =", (gx0, gy0, gx1, gy1))
+    # ---- 树贴片三帧：统一裁切窗口 + 各帧锚点对齐 b 帧锚点 ----
+    tb = Image.open(os.path.join(SPR, "tree_sway_b.png")).convert("RGB")
+    tb_bbox = bbox_of(tb)
+    ax_b, ay_b = ANCHORS["tree_b"]
+    tree_h_1024 = ay_b - tb_bbox[1]        # 树顶到树干基部（含金星）
+    s = TREE_H / float(tree_h_1024)
+    sw = int(round((WIN_CX * 2) * s))
+    sh = int(round((WIN_TOP + WIN_BOT) * s))
+    anchor = (int(round(WIN_CX * sw / float(WIN_CX * 2))),
+              int(round(WIN_TOP * sh / float(WIN_TOP + WIN_BOT))))
+    print("树高 1024 空间 = %d px → 缩放系数 %.5f，贴片 %dx%d，锚点在贴片内 %s"
+          % (tree_h_1024, s, sw, sh, anchor))
 
-    # 树顶星：树冠上方的金色像素质心（星在绿 bbox 上方）
-    sx_sum = sy_sum = n = 0
-    for y in range(max(0, gy0 - 26), gy0):
-        for x in range(gx0, gx1 + 1):
-            r, g, b = px[x, y]
-            if r > 150 and g > 120 and b < 130 and r > b + 40:
-                sx_sum += x; sy_sum += y; n += 1
-    if n > 0:
-        star = (int(sx_sum / n), int(sy_sum / n))
-    else:
-        star = ((gx0 + gx1) // 2, max(4, gy0 - 12))
-    print("树顶星坐标 =", star, "(采样 %d px)" % n)
-
-    # 旋转区域：树 bbox + 边距（顶部加大把星星包进来；底部只留一点点，
-    # 避免把树脚的雪地线一起转出波纹）。pad_x 收紧到 12（±1.4° 树顶最大位移
-    # 仅 ~3.4px，仍有 3 倍余量），减少把两侧重叠的房檐一起带转。
-    pad_x, pad_top, pad_bot = 12, 34, 6
-    rx0 = max(0, gx0 - pad_x)
-    ry0 = max(0, gy0 - pad_top)
-    rx1 = min(240, gx1 + pad_x)
-    pivot_y = gy1                      # 树干基部 = 绿 bbox 底
-    ry1 = min(240, pivot_y + pad_bot)
-    cx = (gx0 + gx1) // 2
-    print("旋转区域 =", (rx0, ry0, rx1, ry1), "枢轴 =", (cx, pivot_y))
-
-    region = bg.crop((rx0, ry0, rx1, ry1))
-    for i, ang in enumerate((-SWING, 0.0, SWING)):
-        rot = region.rotate(
-            ang, resample=Image.BICUBIC,
-            center=(cx - rx0, pivot_y - ry0), fillcolor=(0, 0, 0))
-        frame = bg.copy()
-        frame.paste(rot, (rx0, ry0))
-        raw = to565(frame)
-        assert len(raw) == 240 * 240 * 2
-        name = "bg_%d" % i
+    stars = []
+    for fn, name in (("tree_sway_a.png", "tree_a"),
+                     ("tree_sway_b.png", "tree_b"),
+                     ("tree_sway_c.png", "tree_c")):
+        im = Image.open(os.path.join(SPR, fn)).convert("RGB")
+        ax, ay = ANCHORS[name]
+        bb = bbox_of(im)
+        # 窗口以「自身锚点」为基准裁 → 三帧树干基部落在贴片同一像素位
+        x0, y0 = ax - WIN_CX, ay - WIN_TOP
+        x1, y1 = ax + WIN_CX, ay + WIN_BOT
+        assert 0 <= x0 and x1 <= im.width and 0 <= y0 and y1 <= im.height
+        assert bb[0] >= x0 and bb[2] <= x1 and bb[1] >= y0 and bb[3] <= y1, \
+            "%s bbox %s 超出窗口 %s" % (fn, bb, (x0, y0, x1, y1))
+        crop = im.crop((x0, y0, x1, y1)).resize((sw, sh), Image.LANCZOS)
+        raw = to565(crop)
         with open(os.path.join(OUT, name + ".bin"), "wb") as f:
             f.write(raw)
-        sizes[name] = [240, 240]
-        print("  -> %s.bin  240x240  %d bytes  (angle %+.1f)" % (name, len(raw), ang))
-    sizes["tree_star"] = [star[0], star[1]]
+        sizes[name] = [sw, sh]
+        # 树顶金星：贴片内坐标（相对贴片左上角），随摆动帧微移
+        st = star_centroid(im, bb[1], bb[1] + 170)
+        if st:
+            stx = int(round((st[0] - x0) * s))
+            sty = int(round((st[1] - y0) * s))
+        else:
+            stx, sty = anchor[0], max(2, anchor[1] - TREE_H - 4)
+        stars.append([stx, sty])
+        print("  -> %s.bin  %dx%d  %d bytes  (锚点 1024=%s, 星=%s)"
+              % (name, sw, sh, len(raw), (ax, ay), (stx, sty)))
+    sizes["tree_anchor"] = [anchor[0], anchor[1]]
+    sizes["tree_star"] = stars
 
     # ---- 雪人贴片（高 88px） ----
     im = Image.open(os.path.join(SPR, "snowman.png")).convert("RGB")
@@ -157,9 +181,9 @@ def main():
         json.dump(sizes, f)
     total = 0
     for k in sizes:
-        if isinstance(sizes[k], list) and k != "tree_star":
+        if isinstance(sizes[k], list) and k not in ("tree_anchor", "tree_star"):
             total += os.path.getsize(os.path.join(OUT, k + ".bin"))
-    print("sizes.json 写好，素材总字节 %d" % total)
+    print("sizes.json 写好，素材总字节 %d（bg 115KB + 树三帧 + 雪人/雪橇）" % total)
 
 
 if __name__ == "__main__":

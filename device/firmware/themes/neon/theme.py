@@ -137,6 +137,12 @@ class Fish:
         self.mouth = 0
         self.chew = 0.0
         self.turn = 0.0          # 鳐鱼转身计时（>0 时贴收翼转身精灵）
+        # v2.4.1 鱼群波浪巡航参数（仅 motion==0 的鱼）：正弦垂直起伏 + 基准 y 缓变
+        self.w_amp = random.uniform(6, 12)    # 波动幅度 px（各鱼不同）
+        self.w_om = random.uniform(0.7, 1.4)  # 波动角频率 rad/s（各鱼不同）
+        self.by = 0.0             # 当前垂直基准偏移
+        self.by_t = 0.0           # 目标基准偏移
+        self.wt = random.uniform(4, 8)   # 距下次改变垂直基准的秒数
 
     def update(self, dt):
         global _OTHERS
@@ -280,6 +286,16 @@ class Fish:
             self.y = 28
         elif self.y > 202 and self.motion != 2:   # 贴底生物(motion2)由 seabed 决定,不受此限
             self.y = 202
+        if self.motion == 0:
+            # v2.4.1 波浪巡航：正弦垂直起伏（速度=余弦导数，轨迹呈波浪而非直线抖动）
+            # + 每 4~8s 随机改变垂直基准 y，缓动过渡（观感从"水平直线"变"波浪巡航"）
+            self.wt -= dt
+            if self.wt <= 0:
+                self.wt = random.uniform(4, 8)
+                self.by_t = random.uniform(-12, 12)
+            step = (self.by_t - self.by) * min(1.0, dt * 0.8)
+            self.by += step
+            self.y += step + math.cos(tm * self.w_om + self.phase) * self.w_amp * self.w_om * dt
 
     def sprite_key(self):
         if self.motion == 4 and self.turn > 0:
@@ -300,44 +316,77 @@ class Fish:
         return "%s_%d_%d" % (self.kind, self.dir, ph)
 
 
-# ---- v2.4.0 美工贴片鳐鱼（ray_a/b/c.bin + 镜像 _m，gen_ray.py 烘焙）----
+# ---- v2.4.1 美工贴片鳐鱼（ray_a/b/c.bin，gen_ray.py 烘焙）----
 # 加色叠加：黑=0x0000 天然透明，重叠处变亮，贴合 neon 画风。
 # 任一贴片文件缺失 → RAY_FRAMES 为空 → 鳐鱼整体跳过，不影响其他生物。
-RAY_FRAMES = {}      # "ray_a" -> (w, h, buf)；"_m" 后缀为水平镜像（掉头换向用）
+RAY_FRAMES = {}      # "ray_a" -> (w, h, buf)
 RAY_W = 0
 RAY_H = 0
 
 
 class Ray:
-    """鳐鱼：中上层（y≈60±正弦起伏8）自右向左横穿，22px/s。
-    扇鳍相位 a→b→c→b（周期 1.2s，与游速匹配）。
-    出左边界后从右侧重进，掉头用镜像帧（不用旧版侧倾翻转，保持简洁），
-    掉头瞬间扇鳍相位重置（不换相），避免掉头时姿态跳变。"""
+    """v2.4.1 鳐鱼：全缸自由巡航。
+    素材是正面朝镜头视角（头朝观众），在屏幕平面内任意方向移动都自然，
+    因此不旋转、不镜像素材，靠路径本身表现 360 度姿态：
+      - 在全缸安全区（避开河床 y>200 与贴底生物密集带）随机选目标点；
+      - 速度向量向目标方向渐转（每帧小角度逼近，TURN rad/s），无瞬跳；
+      - 到达目标（距离<8px）再选下一个；选点偏向远离当前位置（采 4 候选取最远），
+        避免原地打转；
+      - 叠加轻微正弦蜿蜒（不改变大方向），轨迹更生动；
+      - 出界保护：目标点限制在安全区内，位置每帧钳位。
+    扇鳍相位保持 a→b→c→b 1.2s 正弦轮播不变；正面素材游动方向不影响帧选。"""
     FLAP = ("a", "b", "c", "b")
     FLAP_T = 1.2        # 扇鳍周期 s（四姿态各 0.3s）
-    SPEED = 22.0        # 横穿速度 px/s
+    SPEED = 22.0        # 巡航速度 px/s
+    TURN = 2.6          # 转向速率 rad/s（缓动）
+    X0, X1 = 44, 196    # 安全区（贴片半宽 ~38 + 边距）
+    Y0, Y1 = 42, 168    # 避开河床(y>200)与鱼群密集带
 
-    def __init__(self, x, base_y=60.0, mirror=False):
+    def __init__(self, x, y):
         self.x = float(x)
-        self.base_y = float(base_y)   # 起伏中线（conf 生物在 45~80 带内错开）
-        self.y = base_y
-        self.mirror = mirror          # False=正向帧 / True=镜像帧（换向后的朝向）
+        self.y = float(y)
+        self.angle = random.uniform(0, 6.28)      # 当前速度方向
+        self.tx = self.x; self.ty = self.y
+        self._pick()
         self.ph0 = random.uniform(0, self.FLAP_T)   # 扇鳍相位基准
-        self.seed = random.uniform(0, 6.28)         # 起伏相位（各鳐错开）
+        self.seed = random.uniform(0, 6.28)         # 蜿蜒相位（各鳐错开）
+
+    def _pick(self):
+        # 采 4 个安全区内候选点，取离当前位置最远的 → 换目标时偏向远离当前位置
+        best = None; bd = -1.0
+        for _ in range(4):
+            px = random.uniform(self.X0, self.X1)
+            py = random.uniform(self.Y0, self.Y1)
+            d = (px - self.x) * (px - self.x) + (py - self.y) * (py - self.y)
+            if d > bd:
+                bd = d; best = (px, py)
+        self.tx, self.ty = best
 
     def update(self, dt, tm):
-        self.x -= self.SPEED * dt
-        self.y = self.base_y + math.sin(tm * 0.8 + self.seed) * 8.0
-        if self.x < -RAY_W:                       # 完全出左边界
-            self.x = W + RAY_W // 2 + 24          # 从右侧重进
-            self.mirror = not self.mirror         # 掉头：换用镜像帧
-            self.ph0 = tm                         # 掉头瞬间不换相
+        dx = self.tx - self.x; dy = self.ty - self.y
+        if dx * dx + dy * dy < 64:                # 到达目标（<8px）→ 下一个目标
+            self._pick()
+            dx = self.tx - self.x; dy = self.ty - self.y
+        want = math.atan2(dy, dx)
+        df = want - self.angle
+        if df > math.pi: df -= 2 * math.pi
+        if df < -math.pi: df += 2 * math.pi
+        self.angle += max(-self.TURN * dt, min(self.TURN * dt, df))
+        # 轻微正弦蜿蜒：只加在瞬时方向上，大方向仍由缓动转向控制
+        a = self.angle + math.sin(tm * 0.9 + self.seed) * 0.25
+        self.x += math.cos(a) * self.SPEED * dt
+        self.y += math.sin(a) * self.SPEED * dt
+        # 出界保护：位置钳位在安全区（向量方向不受影响，自然滑回）
+        if self.x < self.X0: self.x = self.X0
+        elif self.x > self.X1: self.x = self.X1
+        if self.y < self.Y0: self.y = self.Y0
+        elif self.y > self.Y1: self.y = self.Y1
 
     def draw(self, fb):
         if not RAY_FRAMES:
             return
         ph = int((T[0] - self.ph0) / self.FLAP_T * 4) % 4
-        w, h, buf = RAY_FRAMES["ray_" + self.FLAP[ph] + ("_m" if self.mirror else "")]
+        w, h, buf = RAY_FRAMES["ray_" + self.FLAP[ph]]
         px = int(self.x) - w // 2
         py = int(self.y) - h // 2
         sx0 = 0; sy0 = 0
@@ -527,8 +576,8 @@ class Theme:
                 _f.close()
                 _fr[_k] = (_w, _h, _b)
             RAY_FRAMES = _fr; RAY_W = _w; RAY_H = _h
-            # 从右屏外游入（自右向左横穿设定），避开 (70,52)/(168,60) 的初始鱼群
-            self.rays.append(Ray(W + 30, 60.0))
+            # v2.4.1：从安全区内一点出发自由巡航（正面素材全向游动，不再横穿设定）
+            self.rays.append(Ray(random.uniform(90, 160), random.uniform(70, 120)))
         except Exception:
             self.rays = []
             RAY_FRAMES = {}
@@ -660,7 +709,7 @@ class Theme:
                     d = (py + r) * row + px * 2
                     ss = off2 + r * frow
                     _fast_blit_add(fb, d, mv, ss, w2)
-        # 鳐鱼贴片（加色叠加，中上层 y 45~80，画在鱼之后不挡河床生物）
+        # 鳐鱼贴片（加色叠加，全缸自由巡航于安全区 y 42~168，画在鱼之后不挡河床生物）
         for r in self.rays:
             r.draw(fb)
         # 气泡 / 食物画到 fb（整帧重建，无需记录旧位置）
@@ -724,11 +773,11 @@ class Theme:
                     return
                 kind = "jelly_%d" % random.choice(avail)
             elif kind == "ray":
-                # v2.4.0：鳐鱼改用美工贴片（Ray 类），不再走旧矢量精灵图集
+                # v2.4.1：鳐鱼改用美工贴片（Ray 类），全缸自由巡航
                 if len(self.rays) >= 3:
                     return
-                self.rays.append(Ray(random.uniform(40, W - 40),
-                                     random.uniform(48, 72)))
+                self.rays.append(Ray(random.uniform(60, 180),
+                                     random.uniform(50, 150)))
                 return
             elif kind not in ("crab", "star", "seahorse", "snail"):
                 return
@@ -746,10 +795,11 @@ class Theme:
             for i, k in enumerate(kinds):
                 self.fish.append(Fish(k, conf[i][0], conf[i][1], i))
             _FISH_LIST = self.fish
-            # 鳐鱼回到初始一条（从右屏外游入，与 setup 一致）
+            # 鳐鱼回到初始一条（安全区内自由巡航，与 setup 一致）
             self.rays = []
             if RAY_FRAMES:
-                self.rays.append(Ray(W + 30, 60.0))
+                self.rays.append(Ray(random.uniform(90, 160),
+                                     random.uniform(70, 120)))
             self.old = {}
             FOODS.clear()
             BUBBLES.clear()
