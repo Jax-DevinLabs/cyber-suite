@@ -1045,8 +1045,8 @@ class Theme:
         key = self.lfr
         if getattr(self, "lift_t", 0) > 0 and self.lspr:
             # 0~60 帧：1→2→3→2→1 档翘头，尾部始终钉死在基线
-            u = 1.0 - self.lift_t / 60.0
-            stage = 1 if u < 0.16 else (2 if u < 0.34 else (3 if u < 0.68 else (2 if u < 0.86 else 1)))
+            u = 1.0 - self.lift_t / 110.0
+            stage = 1 if u < 0.12 else (2 if u < 0.28 else (3 if u < 0.72 else (2 if u < 0.88 else 1)))
             lk = key + "_lift%d" % stage
             if lk in self.lspr:
                 key = lk
@@ -1476,7 +1476,7 @@ class Theme:
         g = self.lion_ph
         oy = int(236.0 + self.lion_hop_y + int(s64(g * 2.0 + 0.5) * 1.4))
         if getattr(self, "lift_t", 0) > 0:
-            u = 1.0 - self.lift_t / 60.0
+            u = 1.0 - self.lift_t / 110.0
             lift = s64(min(1.0, u * 3.0) * 3.14159 * 0.5)
             if u > 0.7:
                 lift = s64(max(0.0, (1.0 - u) / 0.3) * 3.14159 * 0.5)
@@ -1776,7 +1776,7 @@ class Theme:
                     self.child_hop = 12.0
         elif t in ("lift", "stand"):
             # 前面的人（狮子）跃起到高处定格后落下；后面的人（小朋友）原地举臂托举
-            self.lift_t = 60.0
+            self.lift_t = 110.0
             self.child_hop_y = 0.0
         elif t in ("bow", "greet"):
             # 舞狮作揖：表演中重演一遍；走入中就地停下开演
