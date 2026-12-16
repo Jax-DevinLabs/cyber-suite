@@ -390,6 +390,7 @@ class Theme:
         self.lt = 0.0            # 本阶段已进行秒数
         self.lfr = "lion_a"      # 当前贴片帧
         self.lbob = 0            # 本帧 y 起伏（走路颠步/站立呼吸）
+        self.lift_t = 0.0        # 托举站立剩余帧（两条绘制路径共用）
         self.lhop = 0.0          # 手动跃起剩余秒数
         self.lbow_req = False    # 管理端「作揖」请求（走入中收到则就地开演）
 
@@ -775,7 +776,7 @@ class Theme:
         self.t += k
         t = self.t
         # 「托举站立」剩余帧数（舞狮被撑起定格，两条绘制路径共用）
-        if self.lift_t > 0:
+        if getattr(self, "lift_t", 0) > 0:
             self.lift_t -= k
             if self.lift_t < 0:
                 self.lift_t = 0
@@ -1040,7 +1041,7 @@ class Theme:
         """贴片舞狮：脚底对齐基线，走路颠步 / 跃起弧线都落在 y 上"""
         w, h, buf = self.lspr[self.lfr]
         hy = LION_FEET_Y - h + self.lbob
-        if self.lift_t > 0:
+        if getattr(self, "lift_t", 0) > 0:
             # 托举站立：0~60 帧一个"撑起→定格→放下"的平滑弧线（最高抬 20px）
             u = 1.0 - self.lift_t / 60.0
             lift = s64(min(1.0, u * 3.0) * 3.14159 * 0.5)
@@ -1470,7 +1471,7 @@ class Theme:
         ox = int(self.lion_x)
         g = self.lion_ph
         oy = int(236.0 + self.lion_hop_y + int(s64(g * 2.0 + 0.5) * 1.4))
-        if self.lift_t > 0:
+        if getattr(self, "lift_t", 0) > 0:
             u = 1.0 - self.lift_t / 60.0
             lift = s64(min(1.0, u * 3.0) * 3.14159 * 0.5)
             if u > 0.7:
