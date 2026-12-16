@@ -383,6 +383,13 @@ class Theme:
             # 位图素材不齐 → v2.0.0 矢量画法（预渲染造型精灵 + 静态景）
             self._build_sprites()
             self._build_bg()
+        else:
+            # v2.4.2：位图模式也要画提灯笼小朋友（托举动作需要"托举者"），
+            # 需要 _build_sprites 预渲染的 pom_* 小绒球精灵。
+            # 注意 _build_sprites 会重置 self.lspr → 先备份贴片再恢复。
+            _lspr_backup = self.lspr
+            self._build_sprites()
+            self.lspr = _lspr_backup
 
         # ---- 舞狮贴片表演状态机 ----
         self.lx = LION_HOME_X    # 脚底中心 x
@@ -1047,7 +1054,7 @@ class Theme:
             lift = s64(min(1.0, u * 3.0) * 3.14159 * 0.5)
             if u > 0.7:
                 lift = s64(max(0.0, (1.0 - u) / 0.3) * 3.14159 * 0.5)
-            hy -= int(lift * 20.0)
+            hy -= int(lift * 32.0)
         if self.lhop > 0:
             u = 1.0 - self.lhop / LION_HOP_T
             hy -= int(s64(u * 3.14159) * 14.0)
@@ -1099,8 +1106,14 @@ class Theme:
             lastg = gp
             lpx = ix
             lpy = iy
-        # 舞狮贴片（最上层）
-        self._lion_sprite(cv)
+        # 舞狮贴片 + 提灯笼小朋友（位图路径也要画小朋友，否则托举动作看不到托举者）
+        cdx = abs(self.child_x - self.lion_x)
+        if cdx < 34.0 and getattr(self, 'lift_t', 0) <= 0:
+            self._draw_child(cv)   # 平常近身：小朋友在狮身后
+            self._lion_sprite(cv)
+        else:
+            self._lion_sprite(cv)
+            self._draw_child(cv)   # 托举时小朋友在上层，露出举臂姿态
 
     def draw(self, cv):
         if self.bmp is not None and self.lspr:
@@ -1476,7 +1489,7 @@ class Theme:
             lift = s64(min(1.0, u * 3.0) * 3.14159 * 0.5)
             if u > 0.7:
                 lift = s64(max(0.0, (1.0 - u) / 0.3) * 3.14159 * 0.5)
-            oy -= int(lift * 20.0)
+            oy -= int(lift * 32.0)
         tuck = int(self.lion_tuck * 5.0)
         sgn = 1 if xm >= 0 else -1
 
@@ -1655,6 +1668,11 @@ class Theme:
         sgn = 1 if xm >= 0 else -1
         ox = int(self.child_x)
         oy = int(238.0 + self.child_hop_y)
+        lift_pose = 0.0
+        if getattr(self, 'lift_t', 0) > 0:
+            u = 1.0 - self.lift_t / 60.0
+            lift_pose = min(1.0, u * 4.0) if u < 0.75 else max(0.0, (1.0 - u) / 0.25)
+            oy += int(lift_pose * 3.0)   # 微蹲蓄力
         g = self.child_ph
         bob = int(s64(g * 2.0 + 0.3) * 1.0)
         oy2 = oy + bob
@@ -1665,10 +1683,17 @@ class Theme:
         sw2 = int(s64(g + 0.4) * 3.8)
         shx = ox + ((-5 * xm) >> 5)
         shy = oy2 - 25
-        elx = ox + (((-9 + sw1) * xm) >> 5)
-        ely = oy2 - 21
-        hdx = ox + (((-10 + sw2) * xm) >> 5)
-        hdy = oy2 - 17
+        if lift_pose > 0:
+            # 托举姿态：后手臂高举过头，手伸向狮子（画面左侧）
+            elx = ox + int((-4 * xm) >> 5)
+            ely = oy2 - 21 - int(lift_pose * 9)
+            hdx = ox + int((-11 * xm) >> 5)
+            hdy = oy2 - 17 - int(lift_pose * 21)
+        else:
+            elx = ox + (((-9 + sw1) * xm) >> 5)
+            ely = oy2 - 21
+            hdx = ox + (((-10 + sw2) * xm) >> 5)
+            hdy = oy2 - 17
         cv.line(shx, shy, elx, ely, c_red)
         cv.line(shx, shy + 1, elx, ely + 1, c_red)
         cv.line(elx, ely, hdx, hdy, c_red_d)
@@ -1771,8 +1796,9 @@ class Theme:
                 if self.child_hop <= 0:
                     self.child_hop = 12.0
         elif t in ("lift", "stand"):
-            # 托举站立：狮子被撑起到高处定格后落下（两条绘制路径共用 lift_t）
+            # 前面的人（狮子）跃起到高处定格后落下；后面的人（小朋友）原地举臂托举
             self.lift_t = 60.0
+            self.child_hop_y = 0.0
         elif t in ("bow", "greet"):
             # 舞狮作揖：表演中重演一遍；走入中就地停下开演
             if self.bmp is not None:
