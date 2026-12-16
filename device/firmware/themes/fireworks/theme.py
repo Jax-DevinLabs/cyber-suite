@@ -774,6 +774,11 @@ class Theme:
             k = 3.0
         self.t += k
         t = self.t
+        # 「托举站立」剩余帧数（舞狮被撑起定格，两条绘制路径共用）
+        if self.lift_t > 0:
+            self.lift_t -= k
+            if self.lift_t < 0:
+                self.lift_t = 0
 
         # ---- 烟花：自动轮换种类发射 ----
         self.launch_t -= k
@@ -1035,6 +1040,13 @@ class Theme:
         """贴片舞狮：脚底对齐基线，走路颠步 / 跃起弧线都落在 y 上"""
         w, h, buf = self.lspr[self.lfr]
         hy = LION_FEET_Y - h + self.lbob
+        if self.lift_t > 0:
+            # 托举站立：0~60 帧一个"撑起→定格→放下"的平滑弧线（最高抬 20px）
+            u = 1.0 - self.lift_t / 60.0
+            lift = s64(min(1.0, u * 3.0) * 3.14159 * 0.5)
+            if u > 0.7:
+                lift = s64(max(0.0, (1.0 - u) / 0.3) * 3.14159 * 0.5)
+            hy -= int(lift * 20.0)
         if self.lhop > 0:
             u = 1.0 - self.lhop / LION_HOP_T
             hy -= int(s64(u * 3.14159) * 14.0)
@@ -1458,6 +1470,12 @@ class Theme:
         ox = int(self.lion_x)
         g = self.lion_ph
         oy = int(236.0 + self.lion_hop_y + int(s64(g * 2.0 + 0.5) * 1.4))
+        if self.lift_t > 0:
+            u = 1.0 - self.lift_t / 60.0
+            lift = s64(min(1.0, u * 3.0) * 3.14159 * 0.5)
+            if u > 0.7:
+                lift = s64(max(0.0, (1.0 - u) / 0.3) * 3.14159 * 0.5)
+            oy -= int(lift * 20.0)
         tuck = int(self.lion_tuck * 5.0)
         sgn = 1 if xm >= 0 else -1
 
@@ -1751,6 +1769,9 @@ class Theme:
                     self.lion_hop = 26.0
                 if self.child_hop <= 0:
                     self.child_hop = 12.0
+        elif t in ("lift", "stand"):
+            # 托举站立：狮子被撑起到高处定格后落下（两条绘制路径共用 lift_t）
+            self.lift_t = 60.0
         elif t in ("bow", "greet"):
             # 舞狮作揖：表演中重演一遍；走入中就地停下开演
             if self.bmp is not None:

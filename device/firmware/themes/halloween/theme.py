@@ -316,6 +316,8 @@ class Theme:
         self.bg = bg.buf
 
     def reset(self):
+        self.dance_t = 0.0   # 幽灵群舞剩余帧（由控制台「群舞」触发）
+        self.scatter_t = 0.0 # 蝙蝠惊飞剩余帧
         # 幽灵 [x, y, vx, 相位, 大小]
         self.ghosts = [[108.0, 84.0, 0.28, 0.0, 1.0]]
         # 按钮添加的南瓜 [x, 相位, 大小]
@@ -338,8 +340,18 @@ class Theme:
             p[0] -= p[3] * k
             if p[0] + p[2] < -4:
                 p[0] = w + 4
+        # 控制台集体动作计时推进
+        if getattr(self, 'dance_t', 0) > 0:
+            self.dance_t -= k
+            if self.dance_t < 0: self.dance_t = 0
+        if getattr(self, 'scatter_t', 0) > 0:
+            self.scatter_t -= k
+            if self.scatter_t < 0: self.scatter_t = 0
+        dmul = 2.0 if self.dance_t > 0 else 1.0
+        smul = 3.0 if self.scatter_t > 0 else 1.0
         for g in self.ghosts:
-            g[0] += g[2] * k
+            g[0] += g[2] * k * dmul
+            g[3] += 0.08 * k * dmul   # 群舞时相位快转=摆动更欢
             if g[0] < -18:
                 g[0] = w + 16
             elif g[0] > w + 18:
@@ -778,6 +790,17 @@ class Theme:
                         break
                 self.pkns.append([x, random.uniform(0, 6.28),
                                   random.uniform(0.8, 1.05)])
+        elif t == "dance":
+            # 幽灵群舞：全场幽灵加速摆动 3 秒
+            self.dance_t = 75.0
+            if len(self.ghosts) < 3:
+                for _ in range(3 - len(self.ghosts)):
+                    self.ghosts.append([random.uniform(40, 200), random.uniform(64, 140),
+                                        random.choice((-1, 1)) * random.uniform(0.2, 0.34),
+                                        random.uniform(0, 6.28), random.uniform(0.85, 1.1)])
+        elif t == "scatter":
+            # 蝙蝠惊飞：所有蝙蝠加速乱飞 3 秒
+            self.scatter_t = 75.0
         elif t == "reset":
             self.reset()
 

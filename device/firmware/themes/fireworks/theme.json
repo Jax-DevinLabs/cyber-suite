@@ -2,7 +2,7 @@
   "id": "fireworks",
   "name": "春节烟花",
   "name_en": "Spring Festival Fireworks",
-  "ver": "2.4.1",
+  "ver": "2.4.2",
   "author": "cyber-suite",
   "desc": "v2.4.0 背景换 v4（楼贴两边、空地加宽、地面收薄）；舞狮下拉到前景台面线 y=205（地面区前缘，不再悬空）；烟花爆点上限放宽到 y≤70、x 拉满全宽。v2.4.1 评审校准：表演位 x137→140（消除狮身对牌坊右缘 2px 压叠，两侧净空全在空地内）。",
   "tags": [
@@ -55,6 +55,11 @@
       "k": "hop",
       "label": "舞狮跃起",
       "icon": "jump"
+    },
+    {
+      "k": "lift",
+      "label": "舞狮托举站立",
+      "icon": "lift"
     },
     {
       "k": "reset",
