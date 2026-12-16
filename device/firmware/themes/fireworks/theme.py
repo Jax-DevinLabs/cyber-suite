@@ -1050,8 +1050,17 @@ class Theme:
             lk = key + "_lift%d" % stage
             if lk in self.lspr:
                 key = lk
+            else:
+                # 镜像帧没有 lift 版：托举是定格表演，统一用正向帧（头在左）
+                base = key.split("_lift")[0].replace("_r", "")
+                alt = base + "_lift%d" % stage
+                if alt in self.lspr:
+                    key = alt
         w, h, buf = self.lspr[key]
-        hy = LION_FEET_Y - h + self.lbob
+        # 托举帧画布加高到 150、脚底在 bin 内 y≈131；普通帧 96 高脚底≈96。
+        # 脚底必须都落在 LION_FEET_Y，否则抬起的头会被"画布高度差"抵消。
+        foot_y = 131 if ("_lift" in key) else h
+        hy = LION_FEET_Y - foot_y + self.lbob
         if self.lhop > 0:
             u = 1.0 - self.lhop / LION_HOP_T
             hy -= int(s64(u * 3.14159) * 14.0)
