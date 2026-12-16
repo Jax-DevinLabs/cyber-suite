@@ -159,7 +159,7 @@ class MQTTClient:
             pass
         try:
             b = self.sock.recv(1)
-        except OSError:
+        except Exception:
             return
         finally:
             try:
@@ -283,14 +283,22 @@ class MqttBridge(Bridge):
             if self.wl is not None and _HAS_MQTT and time.ticks_diff(now_ms, self._last_ping) > 10000:
                 self._last_ping = now_ms
                 mc = (self.cfg or {}).get("mqtt") or {}
-                self._mqtt_connect(mc.get("id", "dev1"), mc.get("user", ""), mc.get("pass", ""))
+                self._mqtt_connect(mc.get("id", "dev1"), mc.get("user", ""), mc.get("pass", ""),
+                                   bool(mc.get("tls", self.port == 8883)))
             return
         try:
             c.check_msg()   # 内部非阻塞，无数据立即返回
             # keepalive ping（极简 umqtt 不发 PINGREQ，broker 90s 会断）
             if time.ticks_diff(now_ms, self._last_ping) > 45000:
                 self._last_ping = now_ms
-                c.ping()
+                try:
+                    c.ping()
+                except Exception:
+                    pass
         except Exception:
-            self.client = None
+            # 收消息异常先不判死：连续多次失败才重连（避免 SSL 非阻塞误判）
+            self._err_cnt = getattr(self, '_err_cnt', 0) + 1
+            if self._err_cnt >= 5:
+                self._err_cnt = 0
+                self.client = None
             return
