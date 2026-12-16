@@ -300,6 +300,13 @@ def run_theme(cv, disp, bridge, root, tid, saved, fps=FPS):
                     f.write(bytes(_DISPM2.MIRROR))
                     f.close()
                     print('[snap] saved')
+                    # MQTT 版桥：把抓到的帧分块发回 H5（HTTP 版无 queue_snap，跳过）
+                    try:
+                        _q = getattr(bridge, 'queue_snap', None)
+                        if _q is not None:
+                            _q(bytes(_DISPM2.MIRROR))
+                    except Exception:
+                        pass
             except Exception:
                 pass
             _snap_pending[0] = False

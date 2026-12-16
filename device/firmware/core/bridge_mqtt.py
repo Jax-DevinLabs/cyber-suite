@@ -126,7 +126,14 @@ class MQTTClient:
             var += b"\x00\x01"
         var += m
         pkt = b"\x30" + self._encode_len(len(var)) + var
-        self.sock.send(pkt)
+        mv = memoryview(pkt)
+        sent = 0
+        total = len(pkt)
+        while sent < total:
+            k = self.sock.send(mv[sent:])
+            if not k:
+                raise OSError("publish send fail")
+            sent += k
 
     def subscribe(self, topic, qos=0):
         t = topic.encode()
@@ -200,6 +207,9 @@ class MqttBridge(Bridge):
         self.stat_fn = None
         self._last_ping = time.ticks_ms()
         self._last_state = 0
+        self._snap_buf = None    # 待回传的抓帧（RGB565 大端 240*240*2）
+        self._snap_idx = 0       # 下一块序号
+        self._snap_total = 0     # 总块数（每块 1500 字节原始=BASE64 2000 字符）
         mc = (cfg or {}).get("mqtt") or {}
         wc = (cfg or {}).get("wifi") or {}
         self.broker = mc.get("broker", "broker.emqx.io")
@@ -259,6 +269,12 @@ class MqttBridge(Bridge):
         if isinstance(cmd, dict):
             self.push(cmd)
 
+    def queue_snap(self, data):
+        """抓帧回传：把整帧 RGB565 存下来，loop 里每帧发一块（base64，走 state topic）"""
+        self._snap_buf = bytes(data)
+        self._snap_idx = 0
+        self._snap_total = (len(self._snap_buf) + 5999) // 6000
+
     def connected(self):
         return self.client is not None
 
@@ -275,9 +291,29 @@ class MqttBridge(Bridge):
                 for k in ("theme", "fps", "rssi", "coral", "fishSpeed", "plantSpeed"):
                     if k in st:
                         out[k] = st[k]
+                # 板子当前主题 id 始终带上（H5 据此同步"当前主题"，不靠本地猜）
+                ct = getattr(self, "cur_theme", None)
+                if ct:
+                    out["theme"] = ct
                 c.publish(self.topic_state, json.dumps(out).encode())
             except Exception:
-                pass
+                self.client = None   # 发布失败=连接坏了，下一轮重连
+                return
+        # 抓帧回传：每轮发一块，不阻塞渲染；发完清空
+        if c is not None and self._snap_buf is not None:
+            try:
+                import binascii
+                off = self._snap_idx * 6000
+                chunk = self._snap_buf[off:off + 6000]
+                b64 = binascii.b2a_base64(chunk).decode().strip()
+                msg = '{"i":%d,"n":%d,"d":"%s"}' % (self._snap_idx, self._snap_total, b64)
+                c.publish(self.topic_state, msg.encode())
+                self._snap_idx += 1
+                if self._snap_idx >= self._snap_total:
+                    self._snap_buf = None
+            except Exception:
+                self._snap_buf = None
+                self.client = None   # 大块发送失败多半是流坏了，重连
         if c is None:
             # 掉线重连（每 10 秒最多一次）
             if self.wl is not None and _HAS_MQTT and time.ticks_diff(now_ms, self._last_ping) > 10000:
