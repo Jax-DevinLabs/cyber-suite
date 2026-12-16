@@ -74,11 +74,10 @@ class MqttBridge(Bridge):
     # ---------- MQTT ----------
     def _mqtt_connect(self, mid, user, pwd):
         try:
-            kw = {}
-            if user:
-                kw["user"] = user
-                kw["password"] = pwd
-            c = MQTTClient(mid, self.broker, self.port)
+            mc = (self.cfg or {}).get("mqtt") or {}
+            tls = bool(mc.get("tls", self.port == 8883))
+            c = MQTTClient(mid, self.broker, self.port,
+                           user=user or None, password=pwd or None, tls=tls)
             c.set_callback(self._on_msg)
             c.connect()
             c.subscribe(self.topic_cmd)
@@ -115,7 +114,7 @@ class MqttBridge(Bridge):
             # keepalive ping（极简 umqtt 不发 PINGREQ，broker 90s 会断）
             if time.ticks_diff(now_ms, self._last_ping) > 45000:
                 self._last_ping = now_ms
-                c.sock.send(b"\xc0\x00")
+                c.ping()
         except Exception:
             self.client = None
             return
@@ -126,9 +125,13 @@ class MqttBridge(Bridge):
                 st = {"count": 0, "food": 0}
                 if self.stat_fn is not None:
                     st.update(self.stat_fn() or {})
-                c.publish(self.topic_state,
-                          json.dumps({"count": st.get("count", 0),
-                                      "food": st.get("food", 0),
-                                      "ip": self.ip}).encode())
+                out = {"count": st.get("count", 0),
+                       "food": st.get("food", 0),
+                       "ip": self.ip}
+                # H5 状态卡字段：theme / fps / rssi 有多少带多少（主题自带）
+                for k in ("theme", "fps", "rssi", "coral"):
+                    if k in st:
+                        out[k] = st[k]
+                c.publish(self.topic_state, json.dumps(out).encode())
             except Exception:
                 self.client = None
