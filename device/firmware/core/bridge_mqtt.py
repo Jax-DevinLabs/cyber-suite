@@ -272,7 +272,7 @@ class MqttBridge(Bridge):
                 if self.stat_fn is not None:
                     st.update(self.stat_fn() or {})
                 out = {"count": st.get("count", 0), "food": st.get("food", 0), "ip": self.ip}
-                for k in ("theme", "fps", "rssi", "coral"):
+                for k in ("theme", "fps", "rssi", "coral", "fishSpeed", "plantSpeed"):
                     if k in st:
                         out[k] = st[k]
                 c.publish(self.topic_state, json.dumps(out).encode())

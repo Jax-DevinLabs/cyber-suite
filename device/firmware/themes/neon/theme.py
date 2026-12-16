@@ -120,6 +120,9 @@ BUBBLES = []
 _OTHERS = []
 _FISH_LIST = []
 BLACK6 = bytes(6 * 6 * 2)
+# v2.6.0 控制台可调：鱼游速倍率 / 水草摆动速度倍率（setup 从 cfg 读，实时生效）
+FISH_SPEED_K = 1.0
+PLANT_SPEED_K = 1.0
 BLACK4 = bytes(4 * 4 * 2)
 
 def seabed(x):
@@ -174,12 +177,12 @@ class Fish:
                 if d < 12:
                     self.state = "cruise"; self.wait = random.uniform(0.5, 1.8)
                 else:
-                    self.x += dx / d * self.speed * 1.2 * dt * 8
-                    self.y += dy / d * self.speed * 0.9 * dt * 8
+                    self.x += dx / d * self.speed * 1.2 * dt * 8 * FISH_SPEED_K
+                    self.y += dy / d * self.speed * 0.9 * dt * 8 * FISH_SPEED_K
             # 叠加伞盖脉动带来的轻微上下浮沉
             self.y += math.sin(tm * 1.8 + self.phase) * 0.35 * dt * 8
         elif self.motion == 2:
-            self.x += self.dir * self.speed * 0.5 * dt * 8
+            self.x += self.dir * self.speed * 0.5 * dt * 8 * FISH_SPEED_K
             if self.x < 40:
                 self.x = 40; self.dir = 1
             elif self.x > W - 40:
@@ -199,7 +202,7 @@ class Fish:
                     self.turn = 0.0
                     self.dir = -self.dir
             else:
-                self.x += self.dir * self.speed * 0.55 * dt * 8
+                self.x += self.dir * self.speed * 0.55 * dt * 8 * FISH_SPEED_K
                 if self.x < 40:
                     self.x = 40; self.turn = 0.75
                 elif self.x > W - 40:
@@ -274,7 +277,7 @@ class Fish:
                     if df > math.pi: df -= 2 * math.pi
                     if df < -math.pi: df += 2 * math.pi
                     self.angle += max(-0.1, min(0.1, df))
-                    sp = self.speed * self.burst
+                    sp = self.speed * self.burst * FISH_SPEED_K
                     self.x += math.cos(self.angle) * sp * dt * 8
                     self.y += math.sin(self.angle) * sp * dt * 8
                     self.dir = 1 if math.cos(self.angle) > 0 else -1
@@ -597,6 +600,10 @@ class Theme:
                 _f.close()
             except Exception:
                 pass
+        # v2.6.0 控制台参数：鱼游速 / 水草摆速（倍率，实时生效无需重建精灵）
+        global FISH_SPEED_K, PLANT_SPEED_K
+        FISH_SPEED_K = max(0.2, min(3.0, float(cfg.get("fishSpeed", 100)) / 100.0))
+        PLANT_SPEED_K = max(0.1, min(3.0, float(cfg.get("plantSpeed", 100)) / 100.0))
         random.seed(42)
         # 评审：原 6 株等间距像"栅栏"→ 改 4 丛、固定错落位置、高低差拉开
         self.plants = []
@@ -738,7 +745,9 @@ class Theme:
         fb[:] = bg
         # 水草带（当前相位）叠加（海床线上方的水草，鱼在其前面游过）
         if self.plant_bands:
-            ph = (self.fc // 7) % 12          # 每 7 帧换一档，12 档≈84 帧周期（v2 连续摆动）
+            # 每 7/PLANT_SPEED_K 帧换一档（控制台实时调摆动速度，根部钉死）
+            self._plant_ph = getattr(self, '_plant_ph', 0.0) + PLANT_SPEED_K / 7.0
+            ph = int(self._plant_ph) % 12
             _fast_blit(fb, BED_Y * row, self.plant_bands, ph * BG_H * row, BG_H * row)
         # 珊瑚：精灵 blit 到海床（水草带之后画，避免被水草带黑底覆盖；支持动态增删）
         if self.spr and self.corals:
@@ -874,4 +883,7 @@ class Theme:
 
     def state(self):
         return {"count": len(self.fish), "coral": len(self.corals),
-                "food": len(FOODS), "ray": len(self.rays)}
+                "food": len(FOODS), "ray": len(self.rays),
+                "theme": "neon",
+                "fishSpeed": int(FISH_SPEED_K * 100),
+                "plantSpeed": int(PLANT_SPEED_K * 100)}
