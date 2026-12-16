@@ -86,7 +86,7 @@ class MQTTClient:
             flags |= 0x80
             if self.password:
                 flags |= 0x40
-        var = var[:6] + bytes([flags]) + var[7:]
+        var = var[:7] + bytes([flags]) + var[8:]
         var += bytes([len(cid) >> 8, len(cid) & 0xFF]) + cid
         if self.user:
             u = self.user.encode()

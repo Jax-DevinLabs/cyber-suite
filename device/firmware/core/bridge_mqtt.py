@@ -13,6 +13,11 @@
 import time
 import json
 import socket
+try:
+    import ssl
+    _HAS_SSL = True
+except ImportError:
+    _HAS_SSL = False
 
 from core.bridge import Bridge
 
@@ -22,11 +27,168 @@ try:
 except ImportError:
     _HAS_WIFI = False
 
-try:
-    from umqtt import MQTTClient
-    _HAS_MQTT = True
-except ImportError:
-    _HAS_MQTT = False
+_HAS_MQTT = True   # MQTTClient 已内联在本文件，不依赖外部模块
+
+
+class MQTTClient:
+    def __init__(self, client_id, server, port=1883, user=None, password=None,
+                 tls=False, keepalive=60):
+        self.client_id = client_id
+        self.server = server
+        self.port = int(port)
+        self.user = user
+        self.password = password
+        self.tls = bool(tls)
+        self.keepalive = int(keepalive)
+        self.sock = None
+        self.cb = None
+
+    # ---------- MQTT 报文编码 ----------
+    def _encode_len(self, length):
+        buf = bytearray()
+        while True:
+            d = length & 0x7F
+            length >>= 7
+            if length:
+                buf.append(d | 0x80)
+            else:
+                buf.append(d)
+                break
+        return buf
+
+    def _decode_len(self):
+        length = 0
+        shift = 0
+        while True:
+            b = self.sock.recv(1)
+            if not b:
+                raise OSError("EOF")
+            b = b[0]
+            length |= (b & 0x7F) << shift
+            if not (b & 0x80):
+                break
+            shift += 7
+            if shift > 4:
+                raise OSError("bad length")
+        return length
+
+    def _recv_exact(self, n):
+        data = b""
+        while len(data) < n:
+            chunk = self.sock.recv(n - len(data))
+            if not chunk:
+                raise OSError("EOF")
+            data += chunk
+        return data
+
+    def set_callback(self, f):
+        self.cb = f
+
+    # ---------- 连接 ----------
+    def connect(self):
+        addr = socket.getaddrinfo(self.server, self.port)[0][-1]
+        s = socket.socket()
+        s.connect(addr)
+        if self.tls:
+            if not _HAS_SSL:
+                s.close()
+                raise OSError("TLS requested but ssl module unavailable")
+            # MicroPython 的 ssl 不校验证书链（嵌入式常规做法），只做加密
+            s = ssl.wrap_socket(s, server_hostname=self.server)
+        self.sock = s
+        cid = self.client_id.encode()
+        var = b"\x00\x04MQTT\x04\x02" + bytes([self.keepalive >> 8, self.keepalive & 0xFF])
+        flags = 0
+        if self.user:
+            flags |= 0x80
+            if self.password:
+                flags |= 0x40
+        var = var[:7] + bytes([flags]) + var[8:]
+        var += bytes([len(cid) >> 8, len(cid) & 0xFF]) + cid
+        if self.user:
+            u = self.user.encode()
+            var += bytes([len(u) >> 8, len(u) & 0xFF]) + u
+            if self.password:
+                p = self.password.encode()
+                var += bytes([len(p) >> 8, len(p) & 0xFF]) + p
+        pkt = b"\x10" + self._encode_len(len(var)) + var
+        self.sock.send(pkt)
+        resp = self._recv_exact(4)
+        if resp[0] != 0x20 or resp[3] != 0:
+            raise OSError("connect fail code %d" % resp[3])
+
+    # ---------- 收发 ----------
+    def publish(self, topic, msg, qos=0):
+        t = topic.encode()
+        m = str(msg).encode() if not isinstance(msg, (bytes, bytearray)) else bytes(msg)
+        var = bytes([len(t) >> 8, len(t) & 0xFF]) + t
+        if qos:
+            var += b"\x00\x01"
+        var += m
+        pkt = b"\x30" + self._encode_len(len(var)) + var
+        self.sock.send(pkt)
+
+    def subscribe(self, topic, qos=0):
+        t = topic.encode()
+        var = b"\x00\x01"
+        var += bytes([len(t) >> 8, len(t) & 0xFF]) + t + bytes([qos])
+        pkt = b"\x82" + self._encode_len(len(var)) + var
+        self.sock.send(pkt)
+        # SSLSocket 不支持 settimeout，用非阻塞轮询读 SUBACK
+        self.sock.setblocking(False)
+        try:
+            for _ in range(20):
+                fixed = self.sock.recv(1)
+                if fixed and fixed[0] == 0x90:
+                    self._recv_exact(self._decode_len())
+                    break
+                if not fixed:
+                    time.sleep(0.05)
+        except Exception:
+            pass
+        finally:
+            self.sock.setblocking(True)
+
+    def ping(self):
+        self.sock.send(b"\xc0\x00")
+
+    def check_msg(self):
+        try:
+            self.sock.setblocking(False)
+        except Exception:
+            pass
+        try:
+            b = self.sock.recv(1)
+        except OSError:
+            return
+        finally:
+            try:
+                self.sock.setblocking(True)
+            except Exception:
+                pass
+        if not b:
+            return
+        op = b[0]
+        if op == 0x30:                     # PUBLISH
+            rl = self._decode_len()
+            tl = (self.sock.recv(1)[0] << 8) | self.sock.recv(1)[0]
+            topic = self._recv_exact(tl).decode()
+            msg_len = rl - 2 - tl
+            msg = self._recv_exact(msg_len).decode()
+            if self.cb:
+                self.cb(topic, msg)
+        elif op == 0xD0:                   # PINGRESP（忽略）
+
+            pass
+
+    def disconnect(self):
+        if self.sock:
+            try:
+                self.sock.send(b"\xE0\x00")
+            except Exception:
+                pass
+            self.sock.close()
+            self.sock = None
 
 
 class MqttBridge(Bridge):
@@ -102,6 +264,20 @@ class MqttBridge(Bridge):
 
     def loop(self, now_ms):
         c = self.client
+        # 状态上报：每 5 秒（放在 check_msg 之前，避免收消息异常影响）
+        if c is not None and time.ticks_diff(now_ms, self._last_state) > 5000:
+            self._last_state = now_ms
+            try:
+                st = {"count": 0, "food": 0}
+                if self.stat_fn is not None:
+                    st.update(self.stat_fn() or {})
+                out = {"count": st.get("count", 0), "food": st.get("food", 0), "ip": self.ip}
+                for k in ("theme", "fps", "rssi", "coral"):
+                    if k in st:
+                        out[k] = st[k]
+                c.publish(self.topic_state, json.dumps(out).encode())
+            except Exception:
+                pass
         if c is None:
             # 掉线重连（每 10 秒最多一次）
             if self.wl is not None and _HAS_MQTT and time.ticks_diff(now_ms, self._last_ping) > 10000:
@@ -118,20 +294,3 @@ class MqttBridge(Bridge):
         except Exception:
             self.client = None
             return
-        # 状态上报：每 5 秒
-        if time.ticks_diff(now_ms, self._last_state) > 5000:
-            self._last_state = now_ms
-            try:
-                st = {"count": 0, "food": 0}
-                if self.stat_fn is not None:
-                    st.update(self.stat_fn() or {})
-                out = {"count": st.get("count", 0),
-                       "food": st.get("food", 0),
-                       "ip": self.ip}
-                # H5 状态卡字段：theme / fps / rssi 有多少带多少（主题自带）
-                for k in ("theme", "fps", "rssi", "coral"):
-                    if k in st:
-                        out[k] = st[k]
-                c.publish(self.topic_state, json.dumps(out).encode())
-            except Exception:
-                self.client = None
