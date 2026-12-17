@@ -278,26 +278,33 @@ class MqttBridge(Bridge):
     def connected(self):
         return self.client is not None
 
+    def pub_state_now(self):
+        """立即上报一帧 state（H5 连上后发 ping 触发，避免等 5s 心跳、首屏闪鱼缸）"""
+        c = self.client
+        if c is None:
+            return
+        try:
+            st = {"count": 0, "food": 0}
+            if self.stat_fn is not None:
+                st.update(self.stat_fn() or {})
+            out = {"count": st.get("count", 0), "food": st.get("food", 0), "ip": self.ip}
+            for k in ("theme", "fps", "rssi", "coral", "fishSpeed", "plantSpeed"):
+                if k in st:
+                    out[k] = st[k]
+            ct = getattr(self, "cur_theme", None)
+            if ct:
+                out["theme"] = ct
+            c.publish(self.topic_state, json.dumps(out).encode())
+            self._last_state = time.ticks_ms()
+        except Exception:
+            self.client = None
+
     def loop(self, now_ms):
         c = self.client
         # 状态上报：每 5 秒（放在 check_msg 之前，避免收消息异常影响）
         if c is not None and time.ticks_diff(now_ms, self._last_state) > 5000:
-            self._last_state = now_ms
-            try:
-                st = {"count": 0, "food": 0}
-                if self.stat_fn is not None:
-                    st.update(self.stat_fn() or {})
-                out = {"count": st.get("count", 0), "food": st.get("food", 0), "ip": self.ip}
-                for k in ("theme", "fps", "rssi", "coral", "fishSpeed", "plantSpeed"):
-                    if k in st:
-                        out[k] = st[k]
-                # 板子当前主题 id 始终带上（H5 据此同步"当前主题"，不靠本地猜）
-                ct = getattr(self, "cur_theme", None)
-                if ct:
-                    out["theme"] = ct
-                c.publish(self.topic_state, json.dumps(out).encode())
-            except Exception:
-                self.client = None   # 发布失败=连接坏了，下一轮重连
+            self.pub_state_now()
+            if c is None:
                 return
         # 抓帧回传：每轮发一块，不阻塞渲染；发完清空
         if c is not None and self._snap_buf is not None:

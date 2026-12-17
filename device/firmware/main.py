@@ -155,6 +155,14 @@ def run_theme(cv, disp, bridge, root, tid, saved, fps=FPS):
         _cmd_done = False
         for cmd in bridge.poll():
             t = cmd.get("t")
+            if t == "ping":
+                # H5 一连上就发 ping，让板子立即回一帧 state（含当前主题）
+                # → 首屏不再先闪鱼缸再等 5s 心跳跳到真实主题
+                try:
+                    bridge.pub_state_now()
+                except Exception:
+                    pass
+                continue
             if t == "theme":
                 if cmd.get("id"):
                     nid = cmd.get("id")         # 覆盖式记录，只有最后一跳算数

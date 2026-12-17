@@ -1828,6 +1828,7 @@ class Theme:
         if self.bmp is not None:
             acts.append({"k": "bow", "label": "舞狮作揖", "icon": "lion"})
             acts.append({"k": "hop", "label": "舞狮跃起", "icon": "jump"})
+            acts.append({"k": "lift", "label": "舞狮托举站立", "icon": "lift"})
         else:
             acts.append({"k": "hop", "label": "舞狮跃起", "icon": "lion"})
         acts.append({"k": "reset", "label": "重置", "style": "danger"})

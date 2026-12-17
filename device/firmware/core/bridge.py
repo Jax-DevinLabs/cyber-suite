@@ -148,6 +148,16 @@ class MultiBridge(Bridge):
             except Exception:
                 pass
 
+    def pub_state_now(self):
+        """立即上报一帧 state：只转发给支持它的子桥（MQTT）。"""
+        for b in self._bridges:
+            try:
+                fn = getattr(b, "pub_state_now", None)
+                if fn is not None:
+                    fn()
+            except Exception:
+                pass
+
     def _set_cur(self, tid):
         for b in self._bridges:
             try:
