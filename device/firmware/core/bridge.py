@@ -50,6 +50,16 @@ class NullBridge(Bridge):
     pass
 
 
+def _fwd_prop(name):
+    """生成一个转发属性：本对象存一份，同时写值时广播给所有子桥。"""
+    def _get(self):
+        return self._vals.get(name)
+    def _set(self, value):
+        self._vals[name] = value
+        self._fanout(name, value)
+    return property(_get, _set)
+
+
 class MultiBridge(Bridge):
     """组合多条传输：板载 HTTP 管理后台 + 公网 MQTT 同时在线（cfg bridge='both'）。
 
@@ -60,27 +70,32 @@ class MultiBridge(Bridge):
         否则 HTTP 管理页会停在旧主题、MQTT state 会报旧主题。
     """
 
-    _OWN = ("cfg", "_queue", "_bridges", "_last_poll")
+    # main.py 会往 bridge 上写这些业务属性——显式转发（不用 __setattr__ 魔法，
+    # 因为 MicroPython 的 object.__getattribute__ 行为与 CPython 不同，会静默失败）
+    _FWD = ("themes_root", "cur_theme", "_tc_json", "stat_fn", "frame_fn",
+            "act_fn", "fps", "seq", "ip", "bridge")
 
     def __init__(self, cfg=None, bridges=None):
         super().__init__(cfg)
-        object.__setattr__(self, "_bridges", bridges or [])
-        object.__setattr__(self, "_last_poll", [])
+        self._bridges = bridges or []
+        self._last_poll = []
+        self._vals = {}
 
-    def __setattr__(self, key, value):
-        # main.py 给 bridge 赋的业务属性要同步到每条子桥
-        # 注意：__init__ 里 super().__init__ 会先设 self.cfg，此时 _bridges 还不存在
-        try:
-            subs = object.__getattribute__(self, "_bridges")
-        except Exception:
-            subs = None
-        if subs:
-            for b in subs:
-                try:
-                    setattr(b, key, value)
-                except Exception:
-                    pass
-        object.__setattr__(self, key, value)
+    # 显式转发属性（CPython/MicroPython 都可靠；__setattr__ 魔法在板上静默失败）
+    themes_root = _fwd_prop("themes_root")
+    cur_theme = _fwd_prop("cur_theme")
+    _tc_json = _fwd_prop("_tc_json")
+    stat_fn = _fwd_prop("stat_fn")
+    frame_fn = _fwd_prop("frame_fn")
+    act_fn = _fwd_prop("act_fn")
+    fps = _fwd_prop("fps")
+
+    def _fanout(self, key, value):
+        for b in self._bridges:
+            try:
+                setattr(b, key, value)
+            except Exception:
+                pass
 
     def poll(self):
         out = []
