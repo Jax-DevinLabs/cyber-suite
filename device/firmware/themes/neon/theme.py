@@ -8,6 +8,11 @@
 #    2. 造景预烘焙底部 80 行底图，每帧 4 段 blit（viper 原生码）
 #    3. 鱼 = 区段化精灵 blit（每鱼 ~19 行 × 区段，viper）
 #  运动：目标巡游 / 弧线转向 / 冲刺滑行 / 追食张嘴 / 咀嚼
+#  v3.2.0：鳐鱼回归最初画法（老板："翅膀挥动找回之前画法，在之前基础上优化
+#          不是改变"）——翅膀回三帧素材切换 a/b/c/b（撤 v3.1 逐行偏移）；
+#          体型再缩 48×86→38×68（接近小鱼比例）；尾巴同步缩（长36→25/振幅10→7）；
+#          身体浮沉 bob 改与尾巴同相位的流畅正弦（"身体游动做成尾巴摆动效果"）
+#  v3.1.0：细线 + 交替扇（逐行偏移）——老板否"现在翅膀画法不行"
 #  v3.0.0：鳐鱼重做（老板反馈飞毯挥翅"平板没立体感"、尾巴"画成静态波浪没意义"）——
 #          ①翅膀回老素材 ray_a/b/c（上扬弧立体，裁尾+旋转90°头朝左）——真正的
 #            上扬/平展/下压三帧扇翅；②尾巴不烘进素材，运行时行波方程实时画
@@ -384,30 +389,27 @@ RAY_W = 0
 RAY_H = 0
 RAY_TAIL_X = 0       # 尾根在素材内 x（身体右端）
 RAY_TAIL_Y = 0       # 尾根在素材内 y（中线）
-SIN_TAB = [math.sin(6.28318 * i / 64.0) for i in range(64)]  # 查表正弦
-_FLANK = []          # 每行扇翅权重 |u|^1.3（翼根0→翼尖1），setup 预计算
-_FL_SIDE = []        # 每行所属翼：+1 上翼 / -1 下翼 / 0 身体中线
 
 
 class Ray:
-    """鳐鱼 v3：老素材立体扇翅（a/b/c/b 循环）+ 运行时行波尾巴。
-    老板 2026-12-17 拍板：
-      - 翅膀换回老素材（ray_a/b/c.png 上扬弧、有立体透视，裁尾+旋转90°头朝左），
-        a=上扬 / b=平展 / c=下压，恢复真扇翅；
-      - 尾巴不烘进素材（静态波浪没意义）——运行时按行波方程实时画：
-        y = A·|u|^1.6·sin(2πt/T − LAG·|u|)，u=尾根→尾尖归一化，
-        振幅梯度递增 + 相位滞后 → 波从尾根传向尾尖，游动时自然甩成波浪。
-    保留 v2.5.9：匀速挥翅、恒速巡航（转弯减速）、蜿蜒、±4px/s 镜像迟滞。
-    缺帧降级：RAY_FRAMES 空 → 整体跳过。"""
+    """鳐鱼 v3.2：三帧素材扇翅（老板认可的最初画法）+ 运行时行波尾巴。
+    老板 2026-12-17 最终拍板：
+      - 翅膀回到最初素材切换画法（a上扬/b平展/c下压/b 直接切 ray_a/b/c），
+        不做逐行偏移（老板否"现在翅膀画法不行，要在之前画法基础上优化"）；
+      - 尾巴不烘素材，运行时行波 y=A·|u|^1.6·sin(2πt/T−LAG·|u|)，波从
+        尾根传尾尖、振幅渐增（老板认可，保留）；
+      - 身体浮沉 bob 改成与尾巴同相位的流畅正弦（老板：身体游动做成尾巴
+        摆动那种效果），不再是扇翅锁相跳变；
+      - 素材缩到 38×68（老板：体型再缩小，接近小鱼比例）。
+    保留：恒速巡航（转弯减速）、蜿蜒、±4px/s 镜像迟滞。缺帧降级。"""
     FLAP = ("a", "b", "c", "b")
-    FLAP_T = 1.2        # 交替扇周期 s（半周期单侧抬起）
-    FLAP_AMP = 7.0      # 翼尖抬升幅度 px
+    FLAP_T = 1.0        # 三帧扇翅周期 s（a上扬/b平展/c下压/b）
     SPEED = 24.0        # 巡航速度 px/s
     TURN = 2.6          # 转向速率 rad/s
     # 尾巴行波参数
     TAIL_N = 18         # 尾巴采样点数
-    TAIL_STEP = 2.0     # 每点水平间距 px → 尾长 ~36px
-    TAIL_AMP = 10.0     # 尾尖振幅 px（够大才看得出甩动）
+    TAIL_STEP = 1.4     # 每点水平间距 px → 尾长 ~25px（随体型缩小）
+    TAIL_AMP = 7.0      # 尾尖振幅 px（随体型缩小）
     TAIL_T = 1.1        # 尾波周期 s（与扇翅 1.0s 接近，协调）
     TAIL_LAG = 4.2      # 相位滞后 rad（波从根传向尖，>π 才出完整波形）
     X0, X1 = 54, 186    # 素材 62 宽（半宽 31）+ 尾长 32 → 留边
@@ -458,8 +460,9 @@ class Ray:
         elif self.x > self.X1: self.x = self.X1
         if self.y < self.Y0: self.y = self.Y0
         elif self.y > self.Y1: self.y = self.Y1
-        tgt = math.cos(self.fp / self.FLAP_T * 6.28318) * 1.5
-        self.bob += (tgt - self.bob) * min(1.0, dt * 5.0)
+        # 身体浮沉改成与尾巴同相位的流畅正弦摆动（老板：身体游动做成尾巴摆动那种效果）
+        tgt = math.sin(T[0] * (6.28318 / self.TAIL_T) - 0.6) * 2.0
+        self.bob += (tgt - self.bob) * min(1.0, dt * 4.0)
         if self.vx > 4.0:
             self.dir = 1
         elif self.vx < -4.0:
@@ -496,52 +499,30 @@ class Ray:
     def draw(self, fb):
         if not RAY_FRAMES:
             return
-        # 固定平展基准帧 ray_b（扇动靠逐行垂直偏移连续实现，不切 a/c 帧）
-        key = "ray_b" + ("_m" if self.dir > 0 else "")
+        # 回到老板认可的三帧素材切换画法（a上扬/b平展/c下压），不逐行偏移
+        fa = self.FLAP[int(self.fp / self.FLAP_T * 4) % 4]
+        key = "ray_" + fa + ("_m" if self.dir > 0 else "")
         fr = RAY_FRAMES.get(key)
         if fr is None:
-            fr = RAY_FRAMES.get("ray_b")
+            fr = RAY_FRAMES.get("ray_" + fa)
             if fr is None:
                 return
         w, h, buf = fr
         px = int(self.x) - w // 2
         py = int(self.y) - h // 2 + int(self.bob)
-        # 交替扇：sin>0 只有上翼抬、下翼平；sin<0 只有下翼抬、上翼平
-        ph = self.fp / self.FLAP_T * 6.28318
-        si = int(ph * 10.1859) & 63
-        sv = SIN_TAB[si]                  # -1..1
-        up = sv if sv > 0 else 0.0        # 上翼抬起量
-        dn = -sv if sv < 0 else 0.0       # 下翼抬起量
+        sx0 = 0; sy0 = 0
+        if px < 0: sx0 = -px; px = 0
+        if py < 0: sy0 = -py; py = 0
+        w2 = min(w - sx0, W - px)
+        h2 = min(h - sy0, H - py)
+        if w2 <= 0 or h2 <= 0:
+            return
         row = W * 2
+        drow0 = py * row + px * 2
+        srow0 = sy0 * w * 2 + sx0 * 2
         frow = w * 2
-        # lazy 预计算每行翼展权重（翼根0→翼尖1）与所属翼（+上/-下）
-        if len(_FLANK) != h:
-            cy = RAY_TAIL_Y
-            del _FLANK[:]; del _FL_SIDE[:]
-            for yy in range(h):
-                u = (cy - yy) / float(cy) if cy else 0.0   # 上翼 u>0，下翼 u<0
-                au = abs(u)
-                if au > 1.0: au = 1.0
-                _FLANK.append(int(self.FLAP_AMP * (au ** 1.3) + 0.5))
-                _FL_SIDE.append(1 if u > 0 else (-1 if u < 0 else 0))
-        for r in range(h):
-            yy = sy = r
-            side = _FL_SIDE[yy]
-            # 上翼扇出=上移(dy<0)，下翼扇出=下移(dy>0)，另一侧保持平
-            if side > 0:
-                dy = -int(_FLANK[yy] * up)
-            elif side < 0:
-                dy = int(_FLANK[yy] * dn)
-            else:
-                dy = 0
-            dx0 = px
-            dx1 = px + w
-            if dx0 < 0 or dx1 > W:
-                continue
-            dyy = py + r + dy
-            if dyy < 0 or dyy >= H:
-                continue
-            _fast_blit_add(fb, dyy * row + dx0 * 2, buf, (yy * w) * 2, w)
+        for r in range(h2):
+            _fast_blit_add(fb, drow0 + r * row, buf, srow0 + r * frow, w2)
         # 尾巴接在身体后端（素材内 tail_x/tail_y → 屏幕坐标，随 dir 镜像）
         # dir>0=头朝左(用_m镜像素材)→尾根在素材左侧；dir<0=头朝右(原素材)→尾根在右侧
         root_sx = (w - 1 - RAY_TAIL_X) if self.dir > 0 else RAY_TAIL_X

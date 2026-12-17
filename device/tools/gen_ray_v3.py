@@ -28,8 +28,8 @@ OUT = os.path.join(ROOT, "device", "firmware", "themes", "neon")
 TH = 40
 PAD = 6
 TAIL_CUT_Y = 600      # 老素材尾巴根部 y（扫描确认：y<600 身体盘，y>=600 窄尾）
-TARGET_W = 48         # 旋转后体宽（老板反馈偏大 → 62 缩到 48）
-MAXF = 7              # 线稿加粗（老板反馈线太粗 → 15 减到 7）
+TARGET_W = 38         # 旋转后体宽（老板 feedback 还要缩 → 48 缩到 38，接近小鱼比例）
+MAXF = 7              # 线稿加粗（细线，保持）
 
 
 def bbox_img(im):
