@@ -384,6 +384,9 @@ RAY_W = 0
 RAY_H = 0
 RAY_TAIL_X = 0       # 尾根在素材内 x（身体右端）
 RAY_TAIL_Y = 0       # 尾根在素材内 y（中线）
+SIN_TAB = [math.sin(6.28318 * i / 64.0) for i in range(64)]  # 查表正弦
+_FLANK = []          # 每行扇翅权重 |u|^1.3（翼根0→翼尖1），setup 预计算
+_FL_SIDE = []        # 每行所属翼：+1 上翼 / -1 下翼 / 0 身体中线
 
 
 class Ray:
@@ -397,7 +400,8 @@ class Ray:
     保留 v2.5.9：匀速挥翅、恒速巡航（转弯减速）、蜿蜒、±4px/s 镜像迟滞。
     缺帧降级：RAY_FRAMES 空 → 整体跳过。"""
     FLAP = ("a", "b", "c", "b")
-    FLAP_T = 1.0        # 扇翅周期 s
+    FLAP_T = 1.2        # 交替扇周期 s（半周期单侧抬起）
+    FLAP_AMP = 7.0      # 翼尖抬升幅度 px
     SPEED = 24.0        # 巡航速度 px/s
     TURN = 2.6          # 转向速率 rad/s
     # 尾巴行波参数
@@ -492,29 +496,52 @@ class Ray:
     def draw(self, fb):
         if not RAY_FRAMES:
             return
-        fa = self.FLAP[int(self.fp / self.FLAP_T * 4) % 4]
-        key = "ray_" + fa + ("_m" if self.dir > 0 else "")
+        # 固定平展基准帧 ray_b（扇动靠逐行垂直偏移连续实现，不切 a/c 帧）
+        key = "ray_b" + ("_m" if self.dir > 0 else "")
         fr = RAY_FRAMES.get(key)
         if fr is None:
-            fr = RAY_FRAMES.get("ray_" + fa)
+            fr = RAY_FRAMES.get("ray_b")
             if fr is None:
                 return
         w, h, buf = fr
         px = int(self.x) - w // 2
         py = int(self.y) - h // 2 + int(self.bob)
-        sx0 = 0; sy0 = 0
-        if px < 0: sx0 = -px; px = 0
-        if py < 0: sy0 = -py; py = 0
-        w2 = min(w - sx0, W - px)
-        h2 = min(h - sy0, H - py)
-        if w2 <= 0 or h2 <= 0:
-            return
+        # 交替扇：sin>0 只有上翼抬、下翼平；sin<0 只有下翼抬、上翼平
+        ph = self.fp / self.FLAP_T * 6.28318
+        si = int(ph * 10.1859) & 63
+        sv = SIN_TAB[si]                  # -1..1
+        up = sv if sv > 0 else 0.0        # 上翼抬起量
+        dn = -sv if sv < 0 else 0.0       # 下翼抬起量
         row = W * 2
-        drow0 = py * row + px * 2
-        srow0 = sy0 * w * 2 + sx0 * 2
         frow = w * 2
-        for r in range(h2):
-            _fast_blit_add(fb, drow0 + r * row, buf, srow0 + r * frow, w2)
+        # lazy 预计算每行翼展权重（翼根0→翼尖1）与所属翼（+上/-下）
+        if len(_FLANK) != h:
+            cy = RAY_TAIL_Y
+            del _FLANK[:]; del _FL_SIDE[:]
+            for yy in range(h):
+                u = (cy - yy) / float(cy) if cy else 0.0   # 上翼 u>0，下翼 u<0
+                au = abs(u)
+                if au > 1.0: au = 1.0
+                _FLANK.append(int(self.FLAP_AMP * (au ** 1.3) + 0.5))
+                _FL_SIDE.append(1 if u > 0 else (-1 if u < 0 else 0))
+        for r in range(h):
+            yy = sy = r
+            side = _FL_SIDE[yy]
+            # 上翼扇出=上移(dy<0)，下翼扇出=下移(dy>0)，另一侧保持平
+            if side > 0:
+                dy = -int(_FLANK[yy] * up)
+            elif side < 0:
+                dy = int(_FLANK[yy] * dn)
+            else:
+                dy = 0
+            dx0 = px
+            dx1 = px + w
+            if dx0 < 0 or dx1 > W:
+                continue
+            dyy = py + r + dy
+            if dyy < 0 or dyy >= H:
+                continue
+            _fast_blit_add(fb, dyy * row + dx0 * 2, buf, (yy * w) * 2, w)
         # 尾巴接在身体后端（素材内 tail_x/tail_y → 屏幕坐标，随 dir 镜像）
         # dir>0=头朝左(用_m镜像素材)→尾根在素材左侧；dir<0=头朝右(原素材)→尾根在右侧
         root_sx = (w - 1 - RAY_TAIL_X) if self.dir > 0 else RAY_TAIL_X
