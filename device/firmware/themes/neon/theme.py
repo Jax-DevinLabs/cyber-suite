@@ -224,8 +224,15 @@ class Fish:
             elif self.y > 172:
                 self.y = 172
         else:
+            # 食物认领：每条鱼只追"自己认领的"或"无人认领的"食物，避免全群挤同一颗
+            # fd[3] = 认领鱼的 idx（-1=无人）；鱼死了/食物被吃会释放
             best = None; bd = 1000.0
             for fd in FOODS:
+                if fd[2]:
+                    continue
+                claimer = fd[3] if len(fd) > 3 else -1
+                if claimer != -1 and claimer != self.idx:
+                    continue
                 d = abs(fd[0] - self.x) + abs(fd[1] - self.y) * 1.4
                 if d < bd:
                     bd = d; best = fd
@@ -233,10 +240,15 @@ class Fish:
             if self.chew > 0:
                 handled = True
                 self.chew -= dt
+                self.mouth = 1                    # 咀嚼全程张嘴
                 if self.chew <= 0:
+                    self.mouth = 0
                     self.state = "cruise"; self.wait = random.uniform(.5, 1.5)
             elif best is not None and bd < 100:
                 handled = True
+                if len(best) > 3:
+                    best[3] = self.idx            # 认领，别的鱼不再抢这颗
+                self.mouth = 1                    # 追食途中就张嘴（原来 mouth 从不赋值=死代码）
                 dx = best[0] - self.x; dy = best[1] - self.y
                 sx = dx * 0.1 * dt * 8
                 sy = dy * 0.09 * dt * 8
@@ -246,11 +258,23 @@ class Fish:
                 elif sy < -2: sy = -2
                 self.x += sx; self.y += sy
                 self.dir = 1 if dx > 0 else -1
+                # 追食分离：靠太近的鱼互相推开，避免挤成一坨抢食
+                for o in _FISH_LIST:
+                    if o is not self and getattr(o, "mouth", 0) > 0:
+                        ox = self.x - o.x; oy = self.y - o.y
+                        od2 = ox * ox + oy * oy
+                        if 0 < od2 < 900:          # 30px 内
+                            od = math.sqrt(od2)
+                            push = 1.6 * (1.0 - od / 30.0)
+                            self.x += ox / od * push
+                            self.y += oy / od * push
                 if bd < 6:
                     best[2] = 1
+                    if len(best) > 3:
+                        best[3] = -1             # 释放认领（食物已被吃）
                     self.chew = random.uniform(.4, .8)
             else:
-                pass
+                self.mouth = 0
             if not handled and self.state == "cruise":
                 self.wait -= dt
                 if self.wait <= 0:
@@ -808,8 +832,13 @@ class Theme:
         global _FISH_LIST
         t = cmd.get("t")
         if t == "feed":
-            for _ in range(8):
-                FOODS.append([15 + random.randint(0, W - 60), random.randint(20, 50), 0])
+            # 8 颗食物沿水面分散撒开（不再纯随机挤成一堆），第4位=认领者idx(-1无人)
+            n_new = 8
+            for i in range(n_new):
+                fx = 22 + (W - 44) * (i + 0.5) / n_new + random.randint(-8, 8)
+                if fx < 15: fx = 15
+                elif fx > W - 30: fx = W - 30
+                FOODS.append([fx, random.randint(20, 46), 0, -1])
         elif t == "add":
             kind = cmd.get("kind") or "fish"
             if kind == "coral":
