@@ -248,7 +248,8 @@ class Fish:
                 handled = True
                 if len(best) > 3:
                     best[3] = self.idx            # 认领，别的鱼不再抢这颗
-                self.mouth = 1                    # 追食途中就张嘴（原来 mouth 从不赋值=死代码）
+                # 张嘴时机：接近食物(<45px)才张嘴，远处闭嘴游动——全程张嘴显得呆
+                self.mouth = 1 if bd < 45 else 0
                 dx = best[0] - self.x; dy = best[1] - self.y
                 sx = dx * 0.1 * dt * 8
                 sy = dy * 0.09 * dt * 8
@@ -263,16 +264,16 @@ class Fish:
                     if o is not self and getattr(o, "mouth", 0) > 0:
                         ox = self.x - o.x; oy = self.y - o.y
                         od2 = ox * ox + oy * oy
-                        if 0 < od2 < 900:          # 30px 内
+                        if 0 < od2 < 1764:         # 42px 内（略大于鱼身宽，真正不重叠）
                             od = math.sqrt(od2)
-                            push = 1.6 * (1.0 - od / 30.0)
+                            push = 2.0 * (1.0 - od / 42.0)
                             self.x += ox / od * push
                             self.y += oy / od * push
                 if bd < 6:
                     best[2] = 1
                     if len(best) > 3:
                         best[3] = -1             # 释放认领（食物已被吃）
-                    self.chew = random.uniform(.4, .8)
+                    self.chew = random.uniform(.6, 1.0)   # 咀嚼久一点，看得清吃食动作
             else:
                 self.mouth = 0
             if not handled and self.state == "cruise":
