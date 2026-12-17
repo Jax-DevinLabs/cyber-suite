@@ -146,7 +146,9 @@ class Fish:
         self.bt = random.uniform(0.5, 2)
         self.size = 1 if random.random() < 0.6 else (0 or 1)
         self.mouth = 0
-        self.chew = 0.0
+        self.chew = 0.0          # 咬到食物后的张合计时（倒计时）
+        self.chew_total = 0.5    # 本次张合总时长（用于算相位：张-合-张-合）
+        self.seeking = False     # 是否在追食（分离判断用，和张嘴解耦）
         self.turn = 0.0          # 鳐鱼转身计时（>0 时贴收翼转身精灵）
         # v2.4.1 鱼群波浪巡航参数（仅 motion==0 的鱼）：正弦垂直起伏 + 基准 y 缓变
         self.w_amp = random.uniform(6, 12)    # 波动幅度 px（各鱼不同）
@@ -237,43 +239,48 @@ class Fish:
                 if d < bd:
                     bd = d; best = fd
             handled = False
+            self.seeking = False
             if self.chew > 0:
+                # 咬到食物后的张合动画：用相位在"张嘴帧/游动帧"间交替 = 张-合-张-合
                 handled = True
                 self.chew -= dt
-                self.mouth = 1                    # 咀嚼全程张嘴
+                elapsed = self.chew_total - self.chew
+                phase = int(elapsed / 0.12) % 2   # 每 0.12s 切换一次张/合
+                self.mouth = 1 if phase == 0 else 0
                 if self.chew <= 0:
                     self.mouth = 0
                     self.state = "cruise"; self.wait = random.uniform(.5, 1.5)
-            elif best is not None and bd < 100:
+            elif best is not None and bd < 130:
                 handled = True
+                self.seeking = True
                 if len(best) > 3:
                     best[3] = self.idx            # 认领，别的鱼不再抢这颗
-                # 张嘴时机：接近食物(<45px)才张嘴，远处闭嘴游动——全程张嘴显得呆
-                self.mouth = 1 if bd < 45 else 0
+                self.mouth = 0                    # 追食途中闭嘴游动，只有咬到才张嘴
                 dx = best[0] - self.x; dy = best[1] - self.y
-                sx = dx * 0.1 * dt * 8
-                sy = dy * 0.09 * dt * 8
-                if sx > 2.5: sx = 2.5
-                elif sx < -2.5: sx = -2.5
-                if sy > 2: sy = 2
-                elif sy < -2: sy = -2
+                sx = dx * 0.14 * dt * 8           # 提速：第一时间冲向食物
+                sy = dy * 0.13 * dt * 8
+                if sx > 4: sx = 4
+                elif sx < -4: sx = -4
+                if sy > 3.2: sy = 3.2
+                elif sy < -3.2: sy = -3.2
                 self.x += sx; self.y += sy
                 self.dir = 1 if dx > 0 else -1
-                # 追食分离：靠太近的鱼互相推开，避免挤成一坨抢食
+                # 追食分离：靠太近的鱼互相推开，避免挤成一坨抢食（用 seeking 判断，与张嘴解耦）
                 for o in _FISH_LIST:
-                    if o is not self and getattr(o, "mouth", 0) > 0:
+                    if o is not self and getattr(o, "seeking", False):
                         ox = self.x - o.x; oy = self.y - o.y
                         od2 = ox * ox + oy * oy
-                        if 0 < od2 < 1764:         # 42px 内（略大于鱼身宽，真正不重叠）
+                        if 0 < od2 < 1764:         # 42px 内
                             od = math.sqrt(od2)
                             push = 2.0 * (1.0 - od / 42.0)
                             self.x += ox / od * push
                             self.y += oy / od * push
-                if bd < 6:
+                if bd < 7:
                     best[2] = 1
                     if len(best) > 3:
                         best[3] = -1             # 释放认领（食物已被吃）
-                    self.chew = random.uniform(.6, 1.0)   # 咀嚼久一点，看得清吃食动作
+                    self.chew_total = random.uniform(.48, .72)  # 2~3 次张合
+                    self.chew = self.chew_total
             else:
                 self.mouth = 0
             if not handled and self.state == "cruise":
