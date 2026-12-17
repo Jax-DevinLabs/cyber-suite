@@ -43,6 +43,8 @@ import random
 import gc
 import sys
 
+from vecfish import draw_ray as _draw_ray_vec   # 矢量鳐鱼（v1.x 连续扇翼画法）
+
 W = 240
 H = 240
 BED_Y = 150   # 水草带起点（含整条弯曲河床；150~228 共 78 行）
@@ -380,40 +382,26 @@ class Fish:
         return "%s_%d_%d" % (self.kind, self.dir, ph)
 
 
-# ---- 鳐鱼 v3（gen_ray_v3.py 烘焙：老素材立体翅膀裁尾旋转90° × 镜像 = 6 bin）----
-# 加色叠加：黑=0x0000 天然透明，重叠处变亮，贴合 neon 画风。
-# 尾巴不在素材里——运行时 Ray.draw 用行波方程实时画（波从尾根传向尾尖）。
-# sizes.json 额外带 tail_x/tail_y（尾根在素材内的坐标）。
-RAY_FRAMES = {}      # "ray_a" / "ray_c_m" ... -> (w, h, buf)
-RAY_W = 0
-RAY_H = 0
-RAY_TAIL_X = 0       # 尾根在素材内 x（身体右端）
-RAY_TAIL_Y = 0       # 尾根在素材内 y（中线）
+# ---- 鳐鱼 v4：矢量实时绘制（vecfish.draw_ray，v1.x 老板认可的连续扇翼画法）----
+# 不再用素材 bin：身体/翅膀/尾巴每帧由 sin 波连续形变，永不停的来回扇动。
 
 
 class Ray:
-    """鳐鱼 v3.2：三帧素材扇翅（老板认可的最初画法）+ 运行时行波尾巴。
-    老板 2026-12-17 最终拍板：
-      - 翅膀回到最初素材切换画法（a上扬/b平展/c下压/b 直接切 ray_a/b/c），
-        不做逐行偏移（老板否"现在翅膀画法不行，要在之前画法基础上优化"）；
-      - 尾巴不烘素材，运行时行波 y=A·|u|^1.6·sin(2πt/T−LAG·|u|)，波从
-        尾根传尾尖、振幅渐增（老板认可，保留）；
-      - 身体浮沉 bob 改成与尾巴同相位的流畅正弦（老板：身体游动做成尾巴
-        摆动那种效果），不再是扇翅锁相跳变；
-      - 素材缩到 38×68（老板：体型再缩小，接近小鱼比例）。
-    保留：恒速巡航（转弯减速）、蜿蜒、±4px/s 镜像迟滞。缺帧降级。"""
-    FLAP = ("a", "b", "c", "b")
-    FLAP_T = 1.0        # 三帧扇翅周期 s（a上扬/b平展/c下压/b）
+    """鳐鱼 v4：矢量连续扇翼（v1.x 老板认可的最初画法，2026-12-17 恢复）。
+    老板对比多版后确认要"最开始那个版本"——代码实时画的三角翼，sin 波
+    从尾传向翼尖、翼尖振幅最大，6 相位连续形变、不停来回扇（不是贴片翻页）。
+    - 整条鱼（身体/翅膀/头鳍/鳃/眼/尾巴）每帧由 vecfish.draw_ray 矢量重画；
+    - 翅膀波 wv=sin(phase−x·0.16)·(|x|/18)·6.2（v1.x 原公式）；
+    - 尾巴行波同相位：sin(phase+1.0+i·0.5)·TAIL_AMP·u^1.4（根→尖渐增）；
+    - 身体游动/巡航逻辑保留（恒速、转弯减速、蜿蜒、镜像迟滞）。
+    """
+    FLAP_T = 1.2        # 扇翼周期 s（v1.x 六相位 1.2s）
+    SCALE = 1.0         # 矢量缩放（逻辑单位→px，体型接近小鱼）
+    TAIL_AMP_V = 4.0    # 尾尖振幅（矢量单位）
     SPEED = 24.0        # 巡航速度 px/s
     TURN = 2.6          # 转向速率 rad/s
-    # 尾巴行波参数
-    TAIL_N = 18         # 尾巴采样点数
-    TAIL_STEP = 1.4     # 每点水平间距 px → 尾长 ~25px（随体型缩小）
-    TAIL_AMP = 7.0      # 尾尖振幅 px（随体型缩小）
-    TAIL_T = 1.1        # 尾波周期 s（与扇翅 1.0s 接近，协调）
-    TAIL_LAG = 4.2      # 相位滞后 rad（波从根传向尖，>π 才出完整波形）
-    X0, X1 = 54, 186    # 素材 62 宽（半宽 31）+ 尾长 32 → 留边
-    Y0, Y1 = 62, 150    # 素材 111 高（半高 56）→ 翼尖不撞河床
+    X0, X1 = 50, 190    # 矢量宽 ~47px（半宽 24）+ 尾长 29 → 留边
+    Y0, Y1 = 60, 160    # 翼展 ±17px → 不撞河床
 
     def __init__(self, x, y):
         self.x = float(x)
@@ -461,74 +449,19 @@ class Ray:
         if self.y < self.Y0: self.y = self.Y0
         elif self.y > self.Y1: self.y = self.Y1
         # 身体浮沉改成与尾巴同相位的流畅正弦摆动（老板：身体游动做成尾巴摆动那种效果）
-        tgt = math.sin(T[0] * (6.28318 / self.TAIL_T) - 0.6) * 2.0
+        tgt = math.sin(T[0] * (6.28318 / self.FLAP_T) - 0.6) * 2.0
         self.bob += (tgt - self.bob) * min(1.0, dt * 4.0)
         if self.vx > 4.0:
             self.dir = 1
         elif self.vx < -4.0:
             self.dir = -1
 
-    def _draw_tail(self, fb, rx, ry):
-        """运行时行波尾巴：从尾根 (rx,ry) 向游动反方向伸出，逐点画波浪。
-        dir>0（头朝左，素材镜像）→ 尾巴向右伸；dir<0 → 向左伸。"""
-        out = -self.dir            # 尾巴朝向与头相反：dir=1 头朝右→尾朝左(-1)
-        wt = 6.28318 / self.TAIL_T
-        tphase = T[0] * wt
-        lx = rx; ly = ry
-        for i in range(1, self.TAIL_N + 1):
-            u = i / self.TAIL_N
-            amp = self.TAIL_AMP * (u ** 1.6)     # 振幅从尾根0→尾尖最大
-            dy = amp * math.sin(tphase - self.TAIL_LAG * u)
-            nx = int(rx + out * i * self.TAIL_STEP)
-            ny = int(ry + dy)
-            # bresenham 连 (lx,ly)→(nx,ny)（首尾两根也画上）
-            dx = abs(nx - lx); sx = 1 if nx > lx else -1
-            ddy = -abs(ny - ly); sy = 1 if ny > ly else -1
-            err = dx + ddy
-            while True:
-                _px_fb(fb, lx, ly, 0xFFFF)
-                if lx == nx and ly == ny:
-                    break
-                e2 = err << 1
-                if e2 >= ddy:
-                    err += ddy; lx += sx
-                if e2 <= dx:
-                    err += dx; ly += sy
-            lx = nx; ly = ny
-
     def draw(self, fb):
-        if not RAY_FRAMES:
-            return
-        # 回到老板认可的三帧素材切换画法（a上扬/b平展/c下压），不逐行偏移
-        fa = self.FLAP[int(self.fp / self.FLAP_T * 4) % 4]
-        key = "ray_" + fa + ("_m" if self.dir > 0 else "")
-        fr = RAY_FRAMES.get(key)
-        if fr is None:
-            fr = RAY_FRAMES.get("ray_" + fa)
-            if fr is None:
-                return
-        w, h, buf = fr
-        px = int(self.x) - w // 2
-        py = int(self.y) - h // 2 + int(self.bob)
-        sx0 = 0; sy0 = 0
-        if px < 0: sx0 = -px; px = 0
-        if py < 0: sy0 = -py; py = 0
-        w2 = min(w - sx0, W - px)
-        h2 = min(h - sy0, H - py)
-        if w2 <= 0 or h2 <= 0:
-            return
-        row = W * 2
-        drow0 = py * row + px * 2
-        srow0 = sy0 * w * 2 + sx0 * 2
-        frow = w * 2
-        for r in range(h2):
-            _fast_blit_add(fb, drow0 + r * row, buf, srow0 + r * frow, w2)
-        # 尾巴接在身体后端（素材内 tail_x/tail_y → 屏幕坐标，随 dir 镜像）
-        # dir>0=头朝左(用_m镜像素材)→尾根在素材左侧；dir<0=头朝右(原素材)→尾根在右侧
-        root_sx = (w - 1 - RAY_TAIL_X) if self.dir > 0 else RAY_TAIL_X
-        rx = int(self.x) - w // 2 + root_sx
-        ry = int(self.y) - h // 2 + int(self.bob) + RAY_TAIL_Y
-        self._draw_tail(fb, rx, ry)
+        # v4 矢量鳐鱼：翅膀 sin 波连续扇动（v1.x 老板认可画法）
+        # 整条鱼每帧实时重画（含尾巴行波），不用素材帧；游动逻辑不变
+        ph = self.fp / self.FLAP_T * 6.28318
+        _draw_ray_vec(fb, W, int(self.x), int(self.y + self.bob),
+                      self.SCALE, ph, self.dir, tail_amp=self.TAIL_AMP_V)
 
 
 def _bubble_patch(cv, x, y):
@@ -687,40 +620,9 @@ class Theme:
         for i, k in enumerate(kinds):
             self.fish.append(Fish(k, conf[i][0], conf[i][1], i))
         _FISH_LIST = self.fish
-        # v2.5.7：外观换尾鞭波浪素材（12 bin：3 扇翅 × 2 尾相 × 镜像，70×63
-        # 共 ~106KB PSRAM，比 v2.5.5 的 30bin 277KB 省一半以上）。
-        global RAY_FRAMES, RAY_W, RAY_H
+        # v4 矢量鳐鱼：不需要素材 bin，直接代码绘制（老板恢复 v1.x 连续扇翼画法）
         self.rays = []
-        try:
-            _d = __file__.replace("\\", "/").rsplit("/", 1)[0]
-            if _d and not _d.startswith("/") and ":" not in _d[:3]:
-                _d = "/" + _d
-            import json
-            _sz = json.load(open(_d + "/sizes.json"))
-            _w, _h = int(_sz["w"]), int(_sz["h"])
-            _tx = int(_sz.get("tail_x", _w - 3))   # 尾根坐标（v3 运行时尾巴）
-            _ty = int(_sz.get("tail_y", _h // 2))
-            _fr = {}
-            for _f3 in ("a", "b", "c"):
-                for _m in ("", "_m"):
-                    _k = "ray_" + _f3 + _m
-                    try:
-                        _f = open(_d + "/" + _k + ".bin", "rb")
-                    except OSError:
-                        continue     # 缺档降级，不炸主题
-                    _buf = bytearray(_w * _h * 2)
-                    _f.readinto(_buf)
-                    _f.close()
-                    _fr[_k] = (_w, _h, _buf)
-            if "ray_a" not in _fr or "ray_b" not in _fr:
-                raise OSError            # 基础扇翅帧缺失 → 整体跳过
-            global RAY_TAIL_X, RAY_TAIL_Y
-            RAY_FRAMES = _fr; RAY_W = _w; RAY_H = _h
-            RAY_TAIL_X = _tx; RAY_TAIL_Y = _ty
-            self.rays.append(Ray(random.uniform(90, 160), random.uniform(70, 120)))
-        except Exception:
-            self.rays = []
-            RAY_FRAMES = {}
+        self.rays.append(Ray(random.uniform(90, 160), random.uniform(70, 120)))
         FOODS.clear()
         BUBBLES.clear()
         self.spr = _SPR
@@ -944,9 +846,8 @@ class Theme:
             _FISH_LIST = self.fish
             # 鳐鱼回到初始一条（安全区内自由巡航，与 setup 一致）
             self.rays = []
-            if RAY_FRAMES:
-                self.rays.append(Ray(random.uniform(90, 160),
-                                     random.uniform(70, 120)))
+            self.rays.append(Ray(random.uniform(90, 160),
+                                 random.uniform(70, 120)))
             self.old = {}
             FOODS.clear()
             BUBBLES.clear()

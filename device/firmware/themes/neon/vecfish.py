@@ -130,3 +130,73 @@ def draw_fish(buf, w, ox, oy, size, rgb, phase, dirn=1, mouth=0):
         x0 = mx + m * k * 0.9 * s
         bresenham(buf, w, int(x0), int(my), int(x0 + m * 0.5 * s), int(my + 0.8 * s), c)
         bresenham(buf, w, int(x0 + m * 0.5 * s), int(my + 0.8 * s), int(x0 + m * 0.8 * s), int(my), c)
+
+
+# ---- 鳐鱼矢量画法（v1.x 老板认可的连续扇翼，2026-12-17 恢复）----
+# 几何逻辑坐标：头朝右(+x)，宽三角翼(±y)，尾(-x)。单位=像素×s。
+_RAY_BODY = (
+    (16, 0), (14.5, -2.1), (13, -4.2), (11.5, -6.3), (10, -8.4), (8.5, -9.7),
+    (6, -11), (3, -12.8), (0, -14.5), (-3, -16.1), (-6, -17),
+    (-10, -16.2), (-14, -15.1), (-18, -14), (-15, -9.5), (-12, -5),
+    (-9, 0), (-12, 5), (-15, 9.5), (-18, 14), (-14, 15.1), (-10, 16.2),
+    (-6, 17), (-3, 16.1), (0, 14.5), (3, 12.8), (6, 11),
+    (8.5, 9.7), (10, 8.4), (11.5, 6.3), (13, 4.2), (14.5, 2.1),
+)
+_RAY_TAIL = ((-9, 0), (-14, 0.8), (-19, 1.8), (-24, 3.0), (-29, 4.2))
+_RAY_BANDS = (
+    ((-16, -11), (-13, -10.2), (-10, -9.4), (-7, -8.6), (-4, -7.6), (-1, -6.6), (2, -5.4), (5, -6)),
+    ((-16, 11), (-13, 10.2), (-10, 9.4), (-7, 8.6), (-4, 7.6), (-1, 6.6), (2, 5.4), (5, 6)),
+)
+_RAY_GILLS = (((8, -4), (4, -6)), ((9, -1), (5, -2)), ((9, 2), (5, 3)), ((8, 5), (4, 7)))
+
+
+def draw_ray(buf, bw, ox, oy, s, phase, dirn=1, c=None, tail_amp=4.0):
+    """矢量鳐鱼：翅膀 sin 波连续扇动（波从尾传向翼尖，翼尖幅度最大），
+    尾巴行波（根→尖振幅渐增+相位滞后），整条鱼每帧连续形变。
+
+    buf: RGB565 缓冲(bw 像素宽)；ox,oy: 中心；s: 缩放(1≈1px/逻辑单位)
+    phase: 连续扇翅相位(弧度)；dirn: 1 头朝右 / -1 头朝左；c: RGB565；
+    tail_amp: 尾尖振幅 px(逻辑单位)。
+    """
+    if c is None:
+        c = ((120 >> 3) << 11) | ((220 >> 2) << 5) | (255 >> 3)  # 青蓝 0x4ADCFF
+    m = dirn
+    # 翼波动：波沿翼展从尾(x=-18)传向头(x=+16)，翼尖|x|大振幅大
+    wv = lambda x: math.sin(phase - x * 0.16) * (abs(x) / 18.0) * 6.2
+
+    def put(pts, col, close=False):
+        n = len(pts)
+        for i in range(n - 1):
+            x0 = ox + pts[i][0] * s * m
+            y0 = oy + pts[i][1] * s
+            x1 = ox + pts[i + 1][0] * s * m
+            y1 = oy + pts[i + 1][1] * s
+            bresenham(buf, bw, int(x0), int(y0), int(x1), int(y1), col)
+        if close and n > 2:
+            x0 = ox + pts[-1][0] * s * m; y0 = oy + pts[-1][1] * s
+            x1 = ox + pts[0][0] * s * m; y1 = oy + pts[0][1] * s
+            bresenham(buf, bw, int(x0), int(y0), int(x1), int(y1), col)
+
+    # 身体轮廓（翅膀带波动）
+    body = [(x, y + wv(x)) for x, y in _RAY_BODY]
+    put(body, c, close=True)
+    # 头鳍（蝠鲼标志的两只"耳朵"，随相位轻摆）
+    fw = math.sin(phase) * 1.0
+    put([(12, -3), (16, -6), (18, -5), (15, -2 + fw)], c)
+    put([(12, 3), (16, 6), (18, 5), (15, 2 - fw)], c)
+    # 翼带（体积感）
+    for band in _RAY_BANDS:
+        put([(x, y + wv(x) * 0.9) for x, y in band], c)
+    # 鳃线
+    for g in _RAY_GILLS:
+        put([(x, y + wv(x) * 0.3) for x, y in g], c)
+    # 眼睛
+    fill_disc(buf, bw, int(ox + 12 * s * m), int(oy - 2.4 * s), max(1, int(0.9 * s)), 0xFFFF)
+    fill_disc(buf, bw, int(ox + 12 * s * m), int(oy + 2.4 * s), max(1, int(0.9 * s)), 0xFFFF)
+    # 尾巴行波：相位沿尾长滞后，振幅从根0→尖tail_amp
+    tp = [(x, y) for x, y in _RAY_TAIL]
+    tw = []
+    for i, (x, y) in enumerate(tp):
+        u = i / (len(tp) - 1)
+        tw.append((x, y + math.sin(phase + 1.0 + i * 0.5) * tail_amp * (u ** 1.4)))
+    put(tw, c)
