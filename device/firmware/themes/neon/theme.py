@@ -8,6 +8,11 @@
 #    2. 造景预烘焙底部 80 行底图，每帧 4 段 blit（viper 原生码）
 #    3. 鱼 = 区段化精灵 blit（每鱼 ~19 行 × 区段，viper）
 #  运动：目标巡游 / 弧线转向 / 冲刺滑行 / 追食张嘴 / 咀嚼
+#  v3.0.0：鳐鱼重做（老板反馈飞毯挥翅"平板没立体感"、尾巴"画成静态波浪没意义"）——
+#          ①翅膀回老素材 ray_a/b/c（上扬弧立体，裁尾+旋转90°头朝左）——真正的
+#            上扬/平展/下压三帧扇翅；②尾巴不烘进素材，运行时行波方程实时画
+#            （y=A·|u|^1.6·sin(2πt/T−LAG·|u|)，波从尾根传尾尖，游动才甩成波浪）；
+#          ③素材 12→6 bin、62x111、无俯仰无尾相，省 PSRAM
 #  v2.5.9：鳐鱼删滑翔-扇翅状态机（老板拍板"滑翔段去掉，保持匀速挥翅"）——
 #          翅膀恒速循环、速度恒定（转弯减速保留），bob 浮沉恒锁相
 #  v2.5.8：扇翅回源图三帧（老板否 wing_tuck 程序化收翼帧："扁平状不像挥翅，
@@ -370,43 +375,54 @@ class Fish:
         return "%s_%d_%d" % (self.kind, self.dir, ph)
 
 
-# ---- 美工贴片鳐鱼（gen_ray.py 烘焙：3 扇翅 × 2 尾相 × 镜像 = 12 bin，v2.5.7）----
+# ---- 鳐鱼 v3（gen_ray_v3.py 烘焙：老素材立体翅膀裁尾旋转90° × 镜像 = 6 bin）----
 # 加色叠加：黑=0x0000 天然透明，重叠处变亮，贴合 neon 画风。
-# 基础三帧缺失 → RAY_FRAMES 为空 → 鳐鱼整体跳过；俯仰档缺失自动降级平游档。
-RAY_FRAMES = {}      # "ray_a_t0" / "ray_c_t1_m" ... -> (w, h, buf)
+# 尾巴不在素材里——运行时 Ray.draw 用行波方程实时画（波从尾根传向尾尖）。
+# sizes.json 额外带 tail_x/tail_y（尾根在素材内的坐标）。
+RAY_FRAMES = {}      # "ray_a" / "ray_c_m" ... -> (w, h, buf)
 RAY_W = 0
 RAY_H = 0
+RAY_TAIL_X = 0       # 尾根在素材内 x（身体右端）
+RAY_TAIL_Y = 0       # 尾根在素材内 y（中线）
 
 
 class Ray:
-    """v2.5.9 鳐鱼：匀速挥翅 + 尾鞭波浪（老板拍板：滑翔段整个去掉）。
-    演进：v2.5.7 尾摆+慢摆滑翔+平游 → v2.5.8 扇翅回源图三帧（否 wing_tuck
-    扁平收翼）+ 周期 1.0s → v2.5.9 删滑翔-扇翅状态机，翅膀恒速循环、
-    速度恒定（转弯减速仍保留），"平移感"根除。
-    保留：随机目标+蜿蜒、转弯减速、朝向 ±4px/s 迟滞镜像、身体浮沉 bob
-    （cos 与扇翅锁相 ±1.5px）、尾相隔帧交替。缺帧降级：RAY_FRAMES 空 → 跳过。"""
-    FLAP = (("a", "_t0"), ("b", "_t1"), ("c", "_t0"), ("b", "_t1"))
-    FLAP_T = 1.0        # 扇翅周期 s（v2.5.8 从 1.4 加快）
-    SPEED = 24.0        # 巡航速度 px/s（恒定）
-    TURN = 2.6          # 转向速率 rad/s（缓动）
-    X0, X1 = 44, 196    # 画布 80 宽（半宽 40）→ 留 4px 边距
-    Y0, Y1 = 44, 164    # 画布 59 高（半高 29）→ 避开河床(y>200)与鱼群密集带
+    """鳐鱼 v3：老素材立体扇翅（a/b/c/b 循环）+ 运行时行波尾巴。
+    老板 2026-12-17 拍板：
+      - 翅膀换回老素材（ray_a/b/c.png 上扬弧、有立体透视，裁尾+旋转90°头朝左），
+        a=上扬 / b=平展 / c=下压，恢复真扇翅；
+      - 尾巴不烘进素材（静态波浪没意义）——运行时按行波方程实时画：
+        y = A·|u|^1.6·sin(2πt/T − LAG·|u|)，u=尾根→尾尖归一化，
+        振幅梯度递增 + 相位滞后 → 波从尾根传向尾尖，游动时自然甩成波浪。
+    保留 v2.5.9：匀速挥翅、恒速巡航（转弯减速）、蜿蜒、±4px/s 镜像迟滞。
+    缺帧降级：RAY_FRAMES 空 → 整体跳过。"""
+    FLAP = ("a", "b", "c", "b")
+    FLAP_T = 1.0        # 扇翅周期 s
+    SPEED = 24.0        # 巡航速度 px/s
+    TURN = 2.6          # 转向速率 rad/s
+    # 尾巴行波参数
+    TAIL_N = 18         # 尾巴采样点数
+    TAIL_STEP = 2.0     # 每点水平间距 px → 尾长 ~36px
+    TAIL_AMP = 10.0     # 尾尖振幅 px（够大才看得出甩动）
+    TAIL_T = 1.1        # 尾波周期 s（与扇翅 1.0s 接近，协调）
+    TAIL_LAG = 4.2      # 相位滞后 rad（波从根传向尖，>π 才出完整波形）
+    X0, X1 = 54, 186    # 素材 62 宽（半宽 31）+ 尾长 32 → 留边
+    Y0, Y1 = 62, 150    # 素材 111 高（半高 56）→ 翼尖不撞河床
 
     def __init__(self, x, y):
         self.x = float(x)
         self.y = float(y)
-        self.angle = random.uniform(0, 6.28)      # 当前速度方向
+        self.angle = random.uniform(0, 6.28)
         self.tx = self.x; self.ty = self.y
         self._pick()
-        self.vx = math.cos(self.angle) * self.SPEED   # 平滑速度分量
+        self.vx = math.cos(self.angle) * self.SPEED
         self.vy = math.sin(self.angle) * self.SPEED
         self.dir = -1 if self.vx < 0 else 1
-        self.fp = random.uniform(0, self.FLAP_T)       # 扇翅相位累计
-        self.bob = 0.0                                 # 平滑后的身体浮沉
-        self.seed = random.uniform(0, 6.28)            # 蜿蜒相位（各鳐错开）
+        self.fp = random.uniform(0, self.FLAP_T)
+        self.bob = 0.0
+        self.seed = random.uniform(0, 6.28)
 
     def _pick(self):
-        # 采 4 个安全区内候选点，取离当前位置最远的 → 换目标时偏向远离
         best = None; bd = -1.0
         for _ in range(4):
             px = random.uniform(self.X0, self.X1)
@@ -417,10 +433,9 @@ class Ray:
         self.tx, self.ty = best
 
     def update(self, dt, tm):
-        # v2.5.9 匀速挥翅：无状态机，翅膀恒速循环、巡航恒速
         self.fp += dt
         dx = self.tx - self.x; dy = self.ty - self.y
-        if dx * dx + dy * dy < 64:                # 到达目标（<8px）→ 下一个
+        if dx * dx + dy * dy < 64:
             self._pick()
             dx = self.tx - self.x; dy = self.ty - self.y
         want = math.atan2(dy, dx)
@@ -428,38 +443,59 @@ class Ray:
         if df > math.pi: df -= 2 * math.pi
         if df < -math.pi: df += 2 * math.pi
         self.angle += max(-self.TURN * dt, min(self.TURN * dt, df))
-        # 转弯减速：急弯收油（|df|≥1.2rad 降到 55%），直道全速
         v_eff = self.SPEED * (1.0 - 0.45 * min(1.0, abs(df) / 1.2))
-        # 轻微正弦蜿蜒：只加在瞬时方向上，大方向仍由缓动转向控制
         a = self.angle + math.sin(tm * 0.9 + self.seed) * 0.35
-        # 速度分量平滑（防瞬变抖动），再积分位移
         k = min(1.0, dt * 6.0)
         self.vx += (math.cos(a) * v_eff - self.vx) * k
         self.vy += (math.sin(a) * v_eff - self.vy) * k
         self.x += self.vx * dt
         self.y += self.vy * dt
-        # 出界保护：位置钳位在安全区
         if self.x < self.X0: self.x = self.X0
         elif self.x > self.X1: self.x = self.X1
         if self.y < self.Y0: self.y = self.Y0
         elif self.y > self.Y1: self.y = self.Y1
-        # 身体浮沉（cos 与扇翅锁相 ±1.5px）——低通防跳变
         tgt = math.cos(self.fp / self.FLAP_T * 6.28318) * 1.5
         self.bob += (tgt - self.bob) * min(1.0, dt * 5.0)
-        # 朝向迟滞：|vx|>4px/s 才换向，防止竖直游时镜像抖动
         if self.vx > 4.0:
             self.dir = 1
         elif self.vx < -4.0:
             self.dir = -1
 
+    def _draw_tail(self, fb, rx, ry):
+        """运行时行波尾巴：从尾根 (rx,ry) 向游动反方向伸出，逐点画波浪。
+        dir>0（头朝左，素材镜像）→ 尾巴向右伸；dir<0 → 向左伸。"""
+        out = -self.dir            # 尾巴朝向与头相反：dir=1 头朝右→尾朝左(-1)
+        wt = 6.28318 / self.TAIL_T
+        tphase = T[0] * wt
+        lx = rx; ly = ry
+        for i in range(1, self.TAIL_N + 1):
+            u = i / self.TAIL_N
+            amp = self.TAIL_AMP * (u ** 1.6)     # 振幅从尾根0→尾尖最大
+            dy = amp * math.sin(tphase - self.TAIL_LAG * u)
+            nx = int(rx + out * i * self.TAIL_STEP)
+            ny = int(ry + dy)
+            # bresenham 连 (lx,ly)→(nx,ny)（首尾两根也画上）
+            dx = abs(nx - lx); sx = 1 if nx > lx else -1
+            ddy = -abs(ny - ly); sy = 1 if ny > ly else -1
+            err = dx + ddy
+            while True:
+                _px_fb(fb, lx, ly, 0xFFFF)
+                if lx == nx and ly == ny:
+                    break
+                e2 = err << 1
+                if e2 >= ddy:
+                    err += ddy; lx += sx
+                if e2 <= dx:
+                    err += dx; ly += sy
+            lx = nx; ly = ny
+
     def draw(self, fb):
         if not RAY_FRAMES:
             return
-        # v2.5.7 平游：不再按速度选俯仰档（老板不要前后翘）
-        fa, ft = self.FLAP[int(self.fp / self.FLAP_T * 4) % 4]
-        key = "ray_" + fa + ft + ("_m" if self.dir > 0 else "")
+        fa = self.FLAP[int(self.fp / self.FLAP_T * 4) % 4]
+        key = "ray_" + fa + ("_m" if self.dir > 0 else "")
         fr = RAY_FRAMES.get(key)
-        if fr is None:         # 缺帧 → 降级任意同翅帧
+        if fr is None:
             fr = RAY_FRAMES.get("ray_" + fa)
             if fr is None:
                 return
@@ -479,6 +515,12 @@ class Ray:
         frow = w * 2
         for r in range(h2):
             _fast_blit_add(fb, drow0 + r * row, buf, srow0 + r * frow, w2)
+        # 尾巴接在身体后端（素材内 tail_x/tail_y → 屏幕坐标，随 dir 镜像）
+        # dir>0=头朝左(用_m镜像素材)→尾根在素材左侧；dir<0=头朝右(原素材)→尾根在右侧
+        root_sx = (w - 1 - RAY_TAIL_X) if self.dir > 0 else RAY_TAIL_X
+        rx = int(self.x) - w // 2 + root_sx
+        ry = int(self.y) - h // 2 + int(self.bob) + RAY_TAIL_Y
+        self._draw_tail(fb, rx, ry)
 
 
 def _bubble_patch(cv, x, y):
@@ -648,22 +690,25 @@ class Theme:
             import json
             _sz = json.load(open(_d + "/sizes.json"))
             _w, _h = int(_sz["w"]), int(_sz["h"])
+            _tx = int(_sz.get("tail_x", _w - 3))   # 尾根坐标（v3 运行时尾巴）
+            _ty = int(_sz.get("tail_y", _h // 2))
             _fr = {}
             for _f3 in ("a", "b", "c"):
-                for _t in ("_t0", "_t1"):
-                    for _m in ("", "_m"):
-                        _k = "ray_" + _f3 + _t + _m
-                        try:
-                            _f = open(_d + "/" + _k + ".bin", "rb")
-                        except OSError:
-                            continue     # 缺档降级，不炸主题
-                        _buf = bytearray(_w * _h * 2)
-                        _f.readinto(_buf)
-                        _f.close()
-                        _fr[_k] = (_w, _h, _buf)
-            if "ray_a_t0" not in _fr or "ray_a_t1" not in _fr:
+                for _m in ("", "_m"):
+                    _k = "ray_" + _f3 + _m
+                    try:
+                        _f = open(_d + "/" + _k + ".bin", "rb")
+                    except OSError:
+                        continue     # 缺档降级，不炸主题
+                    _buf = bytearray(_w * _h * 2)
+                    _f.readinto(_buf)
+                    _f.close()
+                    _fr[_k] = (_w, _h, _buf)
+            if "ray_a" not in _fr or "ray_b" not in _fr:
                 raise OSError            # 基础扇翅帧缺失 → 整体跳过
+            global RAY_TAIL_X, RAY_TAIL_Y
             RAY_FRAMES = _fr; RAY_W = _w; RAY_H = _h
+            RAY_TAIL_X = _tx; RAY_TAIL_Y = _ty
             self.rays.append(Ray(random.uniform(90, 160), random.uniform(70, 120)))
         except Exception:
             self.rays = []
