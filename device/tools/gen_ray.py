@@ -1,28 +1,32 @@
 # -*- coding: utf-8 -*-
-"""gen_ray.py —— 霓虹主题 v2.5.3 鳐鱼贴片烘焙（正背视重制版）
+"""gen_ray.py —— 霓虹主题鳐鱼贴片烘焙（v2.5.7 尾鞭波浪版）
 
-老板三轮反馈否掉侧视图（驼帆不像蝠鲼、无菱形盘、头像怪物）。
-改用正背视（俯视"飞毯"）——无人机航拍标志画面，菱形盘+对开三角翅一眼可读。
+老板 2026-12-17 反馈（三点，全改）：
+  1) 尾巴全程静止很假 → 尾鞭做程序化波浪变形，每翅膀帧烘 2 个尾相
+     （尾尖上扬 t0 / 下压 t1 交替），运行时翅膀循环+尾相交替 = 尾巴持续摆；
+  2) 前后翘不要 → 删 5 档俯仰（v2.5.2 的 TILTS），永远平游；
+  3) （滑翔定格假 → 运行时端 theme.py 改，本脚本只管出帧。）
 
 输入（device/docs/ref/sprites_ray/，16:9 纯黑底霓虹线稿，正背视、头朝左）：
   ray_top_a.png 双翅上扬后收（上拍相位，轮廓变窄）
   ray_top_b.png 双翅平展（滑翔相位，标准菱形飞毯）
   ray_top_c.png 双翅下压（下拍相位，前缘弓形外弓、轮廓略宽）
-  （旧侧视素材 ray_side_a/b/c.png 保留作参考，不再使用）
 
-做法（沿用统一裁切框工艺，注册对齐最重要）：
+做法：
 1) 三帧各自实测非黑 bbox，取并集 + 8px 边距 = 统一裁切框
-   （后两帧以第一帧为底图编辑生成，躯干/头/尾位置一致，只有翅膀形态不同）
 2) 同一缩放系数把统一裁切框缩到体宽 TARGET_W
-3) 右下角水印兜底抹黑（ImageGen 会盖 "AI生成 WORKBUDDY" 角标）
-4) RGB565 大端（黑=0x0000，_fast_blit_add 加色天然透明），
-   另存水平镜像 _m 帧（掉头换向用）
+3) 右下角水印兜底抹黑
+4) 尾鞭波浪：缩放后图上检测体盘右缘（列非黑像素计数谷），尾区逐列垂直偏移
+   dy(t) = A·t·sin(k·t + φ)，t=(x-x0)/(尾区长)∈[0,1]，k=π/2，φ∈{0,π}
+   → t=0 处 dy=0 与体盘无缝衔接；两相尾尖差 2A。A=2.2px（70px 体宽）
+5) RGB565 大端（黑=0x0000，_fast_blit_add 加色天然透明），另存水平镜像 _m 帧
 
 产物（device/firmware/themes/neon/）：
-  ray_a/ray_b/ray_c.bin × 5 档俯仰 × 镜像 = 30 个 bin + sizes.json（w/h）
-  硬约束：30 个 bin 同一 (w,h)。
+  ray_{a,b,c}_{t0,t1}.bin × 镜像 = 12 个 bin + sizes.json（w/h）
+  硬约束：12 个 bin 同一 (w,h)。
 """
 import json
+import math
 import os
 
 from PIL import Image, ImageFilter
@@ -31,20 +35,11 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 SRC = os.path.join(ROOT, "device", "docs", "ref", "sprites_ray")
 OUT = os.path.join(ROOT, "device", "firmware", "themes", "neon")
 
-TH = 40         # 非黑像素阈值（比 gen_winter.py 的 28 略高：滤掉 AI 图角落的孤立暗噪点）
+TH = 40         # 非黑像素阈值（滤掉 AI 图角落的孤立暗噪点）
 PAD = 8         # 统一裁切框外边距
-TARGET_W = 70   # 目标体宽 px（v2.5.1 老板反馈：120 太大，缩到比小鱼(48x44画布)略大）
-
-# v2.5.2 姿态自由化：预烘 5 档俯仰（头随移动方向抬/压），运行时按速度方向选档
-# 正角度 = 头抬高（基准帧头朝左，PIL rotate 正角 = 逆时针 = 左侧抬起）
-# 统一 pad 到同一画布，保证 30 个 bin 同一 (w,h)
-TILTS = (
-    ("_u2", 17.0),   # 头抬 17°（陡升）
-    ("_u1", 8.5),    # 头抬 8.5°（缓升）
-    ("",    0.0),    # 平游
-    ("_d1", -8.5),   # 头压 8.5°（缓降）
-    ("_d2", -17.0),  # 头压 17°（陡降）
-)
+TARGET_W = 70   # 目标体宽 px
+TAIL_A = 2.2    # 尾鞭最大摆幅 px（尾尖处，两相位差 2×TAIL_A）
+TAIL_PAD = 4    # 统一画布上下余量（容纳尾鞭 ±TAIL_A 偏移）
 
 
 def bbox_img(im):
@@ -119,29 +114,102 @@ def to565(im):
     return bytes(out)
 
 
+def tail_body_edge(im, th_ratio=0.22):
+    """检测体盘右缘（尾根 x0）：列非黑像素计数从右往左第一个 > 高度×th_ratio 的列。
+    体盘列有几十像素的翼线，尾区只有细鞭几像素 → 计数谷即是分界。"""
+    px = im.load()
+    w, h = im.size
+    lim = max(2, int(h * th_ratio))
+    for x in range(w - 1, 0, -1):
+        n = 0
+        for y in range(h):
+            r, g, b = px[x, y]
+            if r > TH or g > TH or b > TH:
+                n += 1
+                if n >= lim:
+                    return x
+    return int(w * 0.62)     # 兜底：按源图体盘占比
+
+
+def tail_wave(im, x0, phase):
+    """尾鞭波浪变形：x>=x0 的列垂直偏移 dy(t)=A·t·sin(k·t+φ)。
+    t=(x-x0)/(w-1-x0)∈[0,1]，k=π/2，φ∈{0,π} → 尾根无缝、尾尖上扬/下压交替。"""
+    w, h = im.size
+    px = im.load()
+    span = max(1, w - 1 - x0)
+    k = 3.14159 / 2.0
+    out = Image.new("RGB", (w, h), (0, 0, 0))
+    po = out.load()
+    for x in range(w):
+        if x < x0:
+            for y in range(h):
+                po[x, y] = px[x, y]
+            continue
+        t = (x - x0) / span
+        dy = TAIL_A * t * math.sin(k * t + phase)
+        ioff = int(round(dy))
+        if ioff == 0:
+            for y in range(h):
+                po[x, y] = px[x, y]
+            continue
+        for y in range(h):
+            yy = y + ioff
+            if 0 <= yy < h:
+                po[x, yy] = px[x, y]
+    return out
+
+
+def wing_tuck(im, k=0.55):
+    """程序化上拍收翼帧（替代 ray_top_a 源图——其残影翼亮度 <15，black_point
+    无法捞回，烘出来只剩窄梭身体，循环播放宽翼→窄梭闪跳）。
+    对整帧像素围绕体盘中轴 y 做垂直压缩：y' = cy + (y-cy)*k。
+    头鳍距中轴近、位移小，翼尖收窄最明显 → 一眼可读的"翼上抬"相位。"""
+    w, h = im.size
+    px = im.load()
+    # 中轴 = 非黑像素质心 y（体盘亮线集中处）
+    s = 0.0
+    n = 0
+    for y in range(h):
+        for x in range(w):
+            r, g, b = px[x, y]
+            if r > TH or g > TH or b > TH:
+                s += y
+                n += 1
+    cy = s / max(1, n)
+    out = Image.new("RGB", (w, h), (0, 0, 0))
+    po = out.load()
+    for y in range(h):
+        yy = int(round(cy + (y - cy) * k))
+        if yy < 0 or yy >= h:
+            continue
+        for x in range(w):
+            po[x, yy] = px[x, y]
+    return out
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
-    frames = ("ray_top_a", "ray_top_b", "ray_top_c")
-    out_names = {"ray_top_a": "ray_a", "ray_top_b": "ray_b", "ray_top_c": "ray_c"}
+    out_names = ("ray_a", "ray_b", "ray_c")
+    tail_phases = (("_t0", 0.0), ("_t1", 3.14159))   # 尾尖上扬 / 下压
 
-    # ---- 0) 先抹水印，bbox 也对抹黑后的图测（防止水印污染统一裁切框）----
+    # ---- 0) 只用 b/c 源图（a 帧程序化生成），先抹水印再测 bbox ----
     imgs = {}
-    for name in frames:
+    for name in ("ray_top_b", "ray_top_c"):
         im = Image.open(os.path.join(SRC, name + ".png")).convert("RGB")
         im = wipe_watermark(im)
         imgs[name] = black_point(im)
 
-    # ---- 1) 实测各帧 bbox，取并集 + 边距 = 统一裁切框 ----
+    # ---- 1) 实测 b/c bbox，取并集 + 边距 = 统一裁切框 ----
     boxes = {}
-    for name in frames:
-        boxes[name] = bbox_img(imgs[name])
+    for name, im in imgs.items():
+        boxes[name] = bbox_img(im)
         print("%s bbox = %s" % (name, boxes[name]))
     ux0 = min(b[0] for b in boxes.values()) - PAD
     uy0 = min(b[1] for b in boxes.values()) - PAD
     ux1 = max(b[2] for b in boxes.values()) + PAD
     uy1 = max(b[3] for b in boxes.values()) + PAD
-    crop = (max(0, ux0), max(0, uy0), min(imgs[frames[0]].width, ux1),
-            min(imgs[frames[0]].height, uy1))
+    crop = (max(0, ux0), max(0, uy0), min(imgs["ray_top_b"].width, ux1),
+            min(imgs["ray_top_b"].height, uy1))
     print("统一裁切框 =", crop, "尺寸", (crop[2] - crop[0], crop[3] - crop[1]))
 
     # ---- 2) 统一裁切 + 缩放 → 体宽 TARGET_W ----
@@ -151,41 +219,41 @@ def main():
     th = max(1, round(ch * tw / cw))
     print("统一缩放 %dx%d -> %dx%d (系数 %.4f)" % (cw, ch, tw, th, tw / cw))
 
-    # ---- 3) 每帧 × 5 档俯仰旋转，pad 到统一画布（30 bin 同一 (w,h)）----
+    # ---- 3) 缩放提亮：b/c 源图帧 + a=程序化收翼(b)，尾缘检测取 b 帧 ----
     flats = []
-    for name in frames:
+    for name in ("ray_top_b", "ray_top_c"):
         im = thicken(imgs[name].crop(crop))          # 源分辨率上加粗线稿
         im = neon_boost(im.resize((tw, th), Image.LANCZOS))
-        flats.append((name, im))
-    rots = []   # (name, suffix, rotated_im)
-    for name, im in flats:
-        for suf, ang in TILTS:
-            if ang:
-                r = im.rotate(ang, resample=Image.BICUBIC, expand=True,
-                              fillcolor=(0, 0, 0))
-            else:
-                r = im
-            rots.append((name, suf, r))
-    pw = max(r.width for _, _, r in rots)
-    ph = max(r.height for _, _, r in rots)
-    print("统一画布 %dx%d（容纳最大俯仰外接框）" % (pw, ph))
+        flats.append(im)
+    x0 = tail_body_edge(flats[0])
+    a_frame = wing_tuck(flats[0])                    # ray_a = 收翼(b)
+    print("体盘右缘 x0 =", x0, "（尾区 %d px）" % (tw - x0))
+    flats.insert(0, a_frame)
+    # flats: [a(程序化), b(源图), c(源图)]，与 out_names 一一对应
 
+    # ---- 4) pad 到统一画布（上下留尾鞭摆动余量），12 bin 同一 (w,h) ----
+    pw = tw
+    ph = th + TAIL_PAD * 2
+    print("统一画布 %dx%d" % (pw, ph))
     sizes = {"w": pw, "h": ph}
-    for name, suf, r in rots:
-        canvas = Image.new("RGB", (pw, ph), (0, 0, 0))
-        canvas.paste(r, ((pw - r.width) // 2, (ph - r.height) // 2))
-        base = out_names[name]
-        for mir, tag in ((False, ""), (True, "_m")):
-            im2 = canvas.transpose(Image.FLIP_LEFT_RIGHT) if mir else canvas
-            raw = to565(im2)
-            fn = os.path.join(OUT, "%s%s%s.bin" % (base, suf, tag))
-            with open(fn, "wb") as f:
-                f.write(raw)
-            print("  -> %s%s%s.bin  %dx%d  %d bytes"
-                  % (base, suf, tag, pw, ph, len(raw)))
+    count = 0
+    for name, im in zip(out_names, flats):
+        base_c = Image.new("RGB", (pw, ph), (0, 0, 0))
+        base_c.paste(im, (0, (ph - th) // 2))
+        for tsuf, ph_ in tail_phases:
+            waved = tail_wave(base_c, x0, ph_)
+            for mir, mtag in ((False, ""), (True, "_m")):
+                im2 = waved.transpose(Image.FLIP_LEFT_RIGHT) if mir else waved
+                raw = to565(im2)
+                fn = os.path.join(OUT, "%s%s%s.bin" % (name, tsuf, mtag))
+                with open(fn, "wb") as f:
+                    f.write(raw)
+                count += 1
+                print("  -> %s%s%s.bin  %dx%d  %d bytes"
+                      % (name, tsuf, mtag, pw, ph, len(raw)))
     with open(os.path.join(OUT, "sizes.json"), "w") as f:
         json.dump(sizes, f)
-    print("sizes.json:", sizes, "共 %d bin" % (len(rots) * 2))
+    print("sizes.json:", sizes, "共 %d bin" % count)
 
 
 if __name__ == "__main__":

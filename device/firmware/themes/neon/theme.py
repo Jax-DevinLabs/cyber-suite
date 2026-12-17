@@ -8,8 +8,14 @@
 #    2. 造景预烘焙底部 80 行底图，每帧 4 段 blit（viper 原生码）
 #    3. 鱼 = 区段化精灵 blit（每鱼 ~19 行 × 区段，viper）
 #  运动：目标巡游 / 弧线转向 / 冲刺滑行 / 追食张嘴 / 咀嚼
+#  v2.5.7：鳐鱼灵动性三改（老板 2026-12-17）：
+#          ①尾鞭持续摆——素材换尾波浪版（12 bin：3 扇翅 × 2 尾相 × 镜像，
+#            70×63 ~106KB PSRAM，ray_a 改程序化收翼帧修复源图残影翼丢失），
+#            FLAP 翅膀 a→b→c→b、尾相隔帧交替；
+#          ②滑翔段不停格——同序列 ×0.45 慢摆，速度/转向缓变保留；
+#          ③删 5 档俯仰——老板不要前后翘，永远平游
 #  v2.5.6：滑翔-扇翅交替节奏（扇翅段 2.4~3.4s 真扇+回全速 / 滑翔段 2.6~4.0s
-#          定格平展翼减速到 55%+转向放缓，各鳐时长随机错开）——老板拍板下一档
+#          定格平展翼减速到 55%+转向放缓，各鳐时长随机错开）
 #  v2.5.5：鳐鱼外观回第一版正面素材（30 bin，80×59），姿态三招柔化：
 #          扇翅回三帧离散切换 0.9→1.4s / 身体浮沉与扇翅相位锁定 ±1.5px /
 #          转弯减速+蜿蜒 0.25→0.35rad（背视飞毯+翼展行波路线废弃）
@@ -359,26 +365,28 @@ class Fish:
         return "%s_%d_%d" % (self.kind, self.dir, ph)
 
 
-# ---- v2.5.5 美工贴片鳐鱼（gen_ray.py 烘焙：3 扇翅 × 5 俯仰 × 镜像 = 30 bin）----
+# ---- 美工贴片鳐鱼（gen_ray.py 烘焙：3 扇翅 × 2 尾相 × 镜像 = 12 bin，v2.5.7）----
 # 加色叠加：黑=0x0000 天然透明，重叠处变亮，贴合 neon 画风。
 # 基础三帧缺失 → RAY_FRAMES 为空 → 鳐鱼整体跳过；俯仰档缺失自动降级平游档。
-RAY_FRAMES = {}      # "ray_a" / "ray_b_u2" / "ray_c_u2_m" ... -> (w, h, buf)
+RAY_FRAMES = {}      # "ray_a_t0" / "ray_c_t1_m" ... -> (w, h, buf)
 RAY_W = 0
 RAY_H = 0
 
 
 class Ray:
-    """v2.5.6 鳐鱼：滑翔-扇翅交替节奏（老板拍板的下一档）。
-    蝠鲼真实游法 = 扇几下翅推进 → 收力平展双翼滑翔减速 → 再扇。状态机：
-      - 扇翅段（2.4~3.4s）：三帧 a→b→c→b 循环真扇翅，速度缓升回 SPEED，
-        身体浮沉 cos 与扇翅相位锁定 ±1.5px；
-      - 滑翔段（2.6~4.0s）：定格平展双翼帧（b），速度缓降到 55% 滑行，
-        浮沉归零，转向放缓 2.6→1.5rad/s（滑翔大回旋）；
-      - 各鳐扇翅/滑翔时长随机错开，不同步；
-    保留 v2.5.5 全部：第一版正面素材 30bin、随机目标+蜿蜒、5 档俯仰
-    atan2 选档、转弯减速、朝向 ±4px/s 迟滞镜像。缺档自动降级。"""
-    FLAP = ("a", "b", "c", "b")
+    """v2.5.7 鳐鱼：持续扇翅 + 尾鞭波浪（老板 2026-12-17 三点反馈全落）。
+    改动（相对 v2.5.6）：
+      1) 尾巴不再静止——素材每翅膀帧带 2 个尾相（尾尖上扬 t0 / 下压 t1），
+         FLAP 序列翅膀 a→b→c→b 循环、尾相隔帧交替 → 尾鞭持续摆；
+      2) 滑翔段不再定格平展帧——改为同序列慢速摆（相位速度 ×0.45），
+         蝠鲼滑翔时翼也在小幅调整，"整体静止很假"消除；速度缓变保留；
+      3) 删 5 档俯仰选档——老板不要前后翘，永远平游（素材 12 bin）。
+    保留：随机目标+蜿蜒、atan2 蜿蜒、转弯减速、朝向 ±4px/s 迟滞镜像、
+    扇翅段身体浮沉 bob（cos 锁相 ±1.5px，滑翔段归零）。
+    缺帧自动降级：RAY_FRAMES 为空 → 整体跳过。"""
+    FLAP = (("a", "_t0"), ("b", "_t1"), ("c", "_t0"), ("b", "_t1"))
     FLAP_T = 1.4        # 扇翅周期 s（缓扇滑翔节奏，蝠鲼实测 ~0.6Hz）
+    GLIDE_KP = 0.45     # 滑翔段相位速度比例（慢摆不停格）
     SPEED = 24.0        # 扇翅推进目标速度 px/s
     GLIDE_K = 0.55      # 滑翔段速度比例（滑行减速到 55%）
     TURN = 2.6          # 扇翅段转向速率 rad/s（缓动）
@@ -416,14 +424,15 @@ class Ray:
         self.tx, self.ty = best
 
     def update(self, dt, tm):
-        # 滑翔-扇翅状态机（先推进，速度/转向/浮沉都跟当前模式走）
+        # 滑翔-扇翅状态机：两段都持续摆动（v2.5.7），差异只在速度/转向/浮沉
         self.mt += dt
         if self.mode:
-            self.fp += dt
             if self.mt >= self.t_flap:
                 self.mode = 0; self.mt = 0.0
         elif self.mt >= self.t_glide:
             self.mode = 1; self.mt = 0.0
+        # 扇翅相位全程累计（滑翔段 ×GLIDE_KP 慢摆，不再定格）
+        self.fp += dt * (1.0 if self.mode else self.GLIDE_KP)
         # 速度缓变：扇翅段回全速推进，滑翔段滑行减速
         v_tgt = self.SPEED if self.mode else self.SPEED * self.GLIDE_K
         self.spd += (v_tgt - self.spd) * min(1.0, dt * 1.2)
@@ -464,23 +473,12 @@ class Ray:
     def draw(self, fb):
         if not RAY_FRAMES:
             return
-        # 俯仰档：tilt = atan2(vy, |vx|*1.5)（同小鱼），限 ±0.30 rad（±17°）
-        tilt = math.atan2(self.vy, abs(self.vx) * 1.5 + 0.01)
-        if tilt > 0.30: tilt = 0.30
-        elif tilt < -0.30: tilt = -0.30
-        at = abs(tilt)
-        if at < 0.085:
-            ts = ""            # 平游档
-        else:
-            ts = ("_u" if tilt < 0 else "_d") + ("1" if at < 0.21 else "2")
-        if self.mode:
-            base = "ray_" + self.FLAP[int(self.fp / self.FLAP_T * 4) % 4]
-        else:
-            base = "ray_b"     # 滑翔：平展双翼定格
-        key = base + ts + ("_m" if self.dir > 0 else "")
+        # v2.5.7 平游：不再按速度选俯仰档（老板不要前后翘）
+        fa, ft = self.FLAP[int(self.fp / self.FLAP_T * 4) % 4]
+        key = "ray_" + fa + ft + ("_m" if self.dir > 0 else "")
         fr = RAY_FRAMES.get(key)
-        if fr is None:         # 缺俯仰档 → 降级平游档
-            fr = RAY_FRAMES.get(base)
+        if fr is None:         # 缺帧 → 降级任意同翅帧
+            fr = RAY_FRAMES.get("ray_" + fa)
             if fr is None:
                 return
         w, h, buf = fr
@@ -657,8 +655,8 @@ class Theme:
         for i, k in enumerate(kinds):
             self.fish.append(Fish(k, conf[i][0], conf[i][1], i))
         _FISH_LIST = self.fish
-        # v2.5.5：外观回第一版正面素材，30 bin 全装（3 扇翅 × 5 俯仰 × 镜像，
-        # 80×59 共 ~277KB PSRAM，v2.5.2 同量级已验证可跑）。
+        # v2.5.7：外观换尾鞭波浪素材（12 bin：3 扇翅 × 2 尾相 × 镜像，70×63
+        # 共 ~106KB PSRAM，比 v2.5.5 的 30bin 277KB 省一半以上）。
         global RAY_FRAMES, RAY_W, RAY_H
         self.rays = []
         try:
@@ -670,9 +668,9 @@ class Theme:
             _w, _h = int(_sz["w"]), int(_sz["h"])
             _fr = {}
             for _f3 in ("a", "b", "c"):
-                for _s in ("_u2", "_u1", "", "_d1", "_d2"):
+                for _t in ("_t0", "_t1"):
                     for _m in ("", "_m"):
-                        _k = "ray_" + _f3 + _s + _m
+                        _k = "ray_" + _f3 + _t + _m
                         try:
                             _f = open(_d + "/" + _k + ".bin", "rb")
                         except OSError:
@@ -681,7 +679,7 @@ class Theme:
                         _f.readinto(_buf)
                         _f.close()
                         _fr[_k] = (_w, _h, _buf)
-            if "ray_a" not in _fr:
+            if "ray_a_t0" not in _fr or "ray_a_t1" not in _fr:
                 raise OSError            # 基础扇翅帧缺失 → 整体跳过
             RAY_FRAMES = _fr; RAY_W = _w; RAY_H = _h
             self.rays.append(Ray(random.uniform(90, 160), random.uniform(70, 120)))
