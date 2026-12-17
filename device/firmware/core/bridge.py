@@ -138,6 +138,16 @@ class MultiBridge(Bridge):
             except Exception:
                 pass
 
+    def queue_snap(self, data):
+        """抓帧回传：只转发给支持它的子桥（MQTT 有，HTTP 没有）。"""
+        for b in self._bridges:
+            try:
+                fn = getattr(b, "queue_snap", None)
+                if fn is not None:
+                    fn(data)
+            except Exception:
+                pass
+
     def _set_cur(self, tid):
         for b in self._bridges:
             try:
