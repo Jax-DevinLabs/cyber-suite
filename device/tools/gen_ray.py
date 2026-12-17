@@ -160,10 +160,8 @@ def tail_wave(im, x0, phase):
 
 
 def wing_tuck(im, k=0.55):
-    """程序化上拍收翼帧（替代 ray_top_a 源图——其残影翼亮度 <15，black_point
-    无法捞回，烘出来只剩窄梭身体，循环播放宽翼→窄梭闪跳）。
-    对整帧像素围绕体盘中轴 y 做垂直压缩：y' = cy + (y-cy)*k。
-    头鳍距中轴近、位移小，翼尖收窄最明显 → 一眼可读的"翼上抬"相位。"""
+    """（v2.5.8 已弃用未调用，留档：整帧绕质心垂直压缩模拟收翼。
+    老板否——"扁平状不像挥翅"，恢复源图 ray_top_a 三帧扇翅。）"""
     w, h = im.size
     px = im.load()
     # 中轴 = 非黑像素质心 y（体盘亮线集中处）
@@ -192,14 +190,15 @@ def main():
     out_names = ("ray_a", "ray_b", "ray_c")
     tail_phases = (("_t0", 0.0), ("_t1", 3.14159))   # 尾尖上扬 / 下压
 
-    # ---- 0) 只用 b/c 源图（a 帧程序化生成），先抹水印再测 bbox ----
+    # ---- 0) 三帧全用源图（v2.5.8 回滚：wing_tuck 整帧压缩被老板否——
+    #      "扁平状不像挥翅，恢复之前翅膀挥动的状态"。尾摆保留。）----
     imgs = {}
-    for name in ("ray_top_b", "ray_top_c"):
+    for name in ("ray_top_a", "ray_top_b", "ray_top_c"):
         im = Image.open(os.path.join(SRC, name + ".png")).convert("RGB")
         im = wipe_watermark(im)
         imgs[name] = black_point(im)
 
-    # ---- 1) 实测 b/c bbox，取并集 + 边距 = 统一裁切框 ----
+    # ---- 1) 实测三帧 bbox，取并集 + 边距 = 统一裁切框 ----
     boxes = {}
     for name, im in imgs.items():
         boxes[name] = bbox_img(im)
@@ -208,8 +207,8 @@ def main():
     uy0 = min(b[1] for b in boxes.values()) - PAD
     ux1 = max(b[2] for b in boxes.values()) + PAD
     uy1 = max(b[3] for b in boxes.values()) + PAD
-    crop = (max(0, ux0), max(0, uy0), min(imgs["ray_top_b"].width, ux1),
-            min(imgs["ray_top_b"].height, uy1))
+    crop = (max(0, ux0), max(0, uy0), min(imgs["ray_top_a"].width, ux1),
+            min(imgs["ray_top_a"].height, uy1))
     print("统一裁切框 =", crop, "尺寸", (crop[2] - crop[0], crop[3] - crop[1]))
 
     # ---- 2) 统一裁切 + 缩放 → 体宽 TARGET_W ----
@@ -219,17 +218,15 @@ def main():
     th = max(1, round(ch * tw / cw))
     print("统一缩放 %dx%d -> %dx%d (系数 %.4f)" % (cw, ch, tw, th, tw / cw))
 
-    # ---- 3) 缩放提亮：b/c 源图帧 + a=程序化收翼(b)，尾缘检测取 b 帧 ----
+    # ---- 3) 缩放提亮三源图帧，尾缘检测取 b 帧 ----
     flats = []
-    for name in ("ray_top_b", "ray_top_c"):
+    for name in ("ray_top_a", "ray_top_b", "ray_top_c"):
         im = thicken(imgs[name].crop(crop))          # 源分辨率上加粗线稿
         im = neon_boost(im.resize((tw, th), Image.LANCZOS))
         flats.append(im)
-    x0 = tail_body_edge(flats[0])
-    a_frame = wing_tuck(flats[0])                    # ray_a = 收翼(b)
+    x0 = tail_body_edge(flats[1])
     print("体盘右缘 x0 =", x0, "（尾区 %d px）" % (tw - x0))
-    flats.insert(0, a_frame)
-    # flats: [a(程序化), b(源图), c(源图)]，与 out_names 一一对应
+    # flats: [a, b, c]（全源图），与 out_names 一一对应
 
     # ---- 4) pad 到统一画布（上下留尾鞭摆动余量），12 bin 同一 (w,h) ----
     pw = tw
