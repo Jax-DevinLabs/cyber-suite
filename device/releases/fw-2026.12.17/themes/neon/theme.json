@@ -1,0 +1,98 @@
+{
+  "id": "neon",
+  "name": "霓虹简笔鱼缸",
+  "name_en": "Neon Sketch Tank",
+  "ver": "2.6.0",
+  "author": "cyber-suite",
+  "desc": "海绵宝宝式荧光线条生物：纯黑底+发光彩线勾鱼/水母/螃蟹/海星/海马/鳐鱼（美工贴片三帧扇鳍，正面素材全缸自由巡航，鱼群波浪巡航），波浪水草+小珊瑚，自然巡游+投喂抢食。v2.6.0 控制台实时调参（鱼游速/水草摆速）+ v2.5.6 滑翔-扇翅交替：扇翅段真扇翅回全速推进，滑翔段定格平展双翼减速到 55% 滑行+转向放缓，各鳐时长随机错开。",
+  "tags": [
+    "霓虹",
+    "简笔"
+  ],
+  "params": [
+    {
+      "k": "fishSpeed",
+      "label": "鱼游动速度",
+      "type": "int",
+      "min": 20,
+      "max": 300,
+      "def": 100,
+      "unit": "%"
+    },
+    {
+      "k": "plantSpeed",
+      "label": "水草摆动速度",
+      "type": "int",
+      "min": 10,
+      "max": 300,
+      "def": 100,
+      "unit": "%"
+    }
+  ],
+  "actions": [
+    {
+      "k": "feed",
+      "label": "投喂 🍤",
+      "style": "primary"
+    },
+    {
+      "k": "add",
+      "label": "🐠 鱼",
+      "args": {
+        "kind": "fish"
+      }
+    },
+    {
+      "k": "add",
+      "label": "🪼 水母",
+      "args": {
+        "kind": "jelly"
+      }
+    },
+    {
+      "k": "add",
+      "label": "🦀 螃蟹",
+      "args": {
+        "kind": "crab"
+      }
+    },
+    {
+      "k": "add",
+      "label": "⭐ 海星",
+      "args": {
+        "kind": "star"
+      }
+    },
+    {
+      "k": "add",
+      "label": "🐴 海马",
+      "args": {
+        "kind": "seahorse"
+      }
+    },
+    {
+      "k": "add",
+      "label": "🐟 鳐鱼",
+      "args": {
+        "kind": "ray"
+      }
+    },
+    {
+      "k": "add",
+      "label": "🪸 珊瑚",
+      "args": {
+        "kind": "coral"
+      }
+    },
+    {
+      "k": "reset",
+      "label": "重置生物",
+      "style": "danger"
+    }
+  ],
+  "events": [],
+  "preview": {
+    "accent": "#7ce0b0",
+    "bg": "#000000"
+  }
+}

@@ -1,250 +1,338 @@
-<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>赛博设备 · 手机遥控器（高保真原型）</title>
-<script async src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-analytics@latest/lib/analytics.global.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/mqtt@4.3.8/dist/mqtt.min.js"></script>
-<style>
-*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;padding:0;background:#05080f;color:#d6e2ef;font-family:system-ui,-apple-security,"PingFang SC",sans-serif}
-.wrap{max-width:430px;margin:0 auto;padding:12px 14px 30px}
-.hd{display:flex;align-items:center;justify-content:space-between;padding:8px 2px 14px}
-.hd h1{font-size:16px;letter-spacing:2px;margin:0;color:#7fe3ff;font-weight:600}
-.hd .st{font-size:11px;padding:5px 9px;border-radius:20px;background:#0b1a24;border:1px solid #1d4a5c;color:#69d6a8}
-.hd .st.off{color:#ff8a8a;border-color:#5a2626;background:#1a0f0f}
-.card{background:linear-gradient(160deg,#0a121c,#0e1824);border:1px solid #1c3040;border-radius:14px;padding:14px;margin-bottom:14px}
-.lbl{font-size:11px;letter-spacing:1.5px;color:#5f7d92;margin:0 0 10px;text-transform:uppercase}
-.screen{position:relative;width:100%;aspect-ratio:1/1;background:#000;border-radius:10px;overflow:hidden;border:1px solid #1e3a4c;display:flex;align-items:center;justify-content:center}
-.screen img{width:100%;height:100%;object-fit:contain;image-rendering:pixelated}
-.screen .badge{position:absolute;top:8px;left:8px;font-size:10px;padding:4px 8px;border-radius:6px;background:rgba(6,14,22,.85);border:1px solid #2a5a70;color:#7fe3ff;letter-spacing:.5px}
-.screen .badge.live::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:#5ce6a0;margin-right:5px;vertical-align:1px;animation:blink 1.6s infinite}
-@keyframes blink{50%{opacity:.3}}
-.screen .corner{position:absolute;right:8px;bottom:8px;font-size:10px;color:#7d94a6;background:rgba(6,14,22,.8);padding:3px 7px;border-radius:5px}
-.snapbar{display:flex;align-items:center;gap:8px;margin-top:10px}
-.btn{flex:1;background:#0d1d2a;border:1px solid #28536b;color:#9fe3f2;border-radius:9px;padding:10px 6px;font-size:13px;cursor:pointer;transition:.12s}
-.btn:active{background:#1d4066;transform:scale(.97)}
-.btn.small{flex:0 0 auto;padding:9px 12px;font-size:12px}
-.hint{font-size:10px;color:#557084;line-height:1.5;margin-top:8px}
-.themes{display:flex;gap:9px;overflow-x:auto;padding-bottom:6px;scrollbar-width:none}
-.themes::-webkit-scrollbar{display:none}
-.th{flex:0 0 92px;background:#0b1620;border:1px solid #1c3444;border-radius:10px;padding:7px;text-align:center;cursor:pointer;transition:.15s}
-.th.on{border-color:#4fc7e8;background:#102837;box-shadow:0 0 0 1px #2a6d87 inset}
-.th img{width:100%;aspect-ratio:1/1;object-fit:contain;background:#000;border-radius:6px;display:block}
-.th .nm{font-size:11px;margin-top:6px;color:#b9d2e0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.th .vr{font-size:9px;color:#58788a;margin-top:1px}
-.acts{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
-.act{background:#0e1f2c;border:1px solid #24485e;border-radius:10px;padding:11px 3px;text-align:center;font-size:12px;color:#a8dced;cursor:pointer;transition:.12s;min-height:52px;display:flex;align-items:center;justify-content:center}
-.act:active{transform:scale(.94);background:#173b52}
-.act.primary{background:#2a1d10;border-color:#8a5a1a;color:#e3b06a;grid-column:span 3;font-size:15px;padding:14px}
-.act.danger{color:#ff9a9a;border-color:#5a2c2c;background:#1a1010}
-.row{display:flex;align-items:center;justify-content:space-between;font-size:12px;padding:9px 0;border-bottom:1px solid #152838}
-.row:last-child{border-bottom:none}
-.row .k{color:#8aa6b7}
-.row .v{color:#cfe6f2;font-variant-numeric:tabular-nums}
-input[type=range]{width:100%;accent-color:#4fc7e8;margin:6px 0}
-.tabs{display:flex;gap:6px;background:#0a141e;border:1px solid #1c3040;border-radius:10px;padding:4px;margin-bottom:12px}
-.tab{flex:1;text-align:center;padding:8px 0;font-size:12px;color:#7d98a9;border-radius:7px;cursor:pointer}
-.tab.on{background:#163345;color:#9fe3f2}
-.log{font-family:ui-monospace,monospace;font-size:10px;color:#5d8ba1;line-height:1.7;max-height:90px;overflow:auto;background:#060d14;border-radius:8px;padding:8px;margin-top:8px}
-.toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(20px);background:#123a4d;border:1px solid #3a86a3;color:#bfe8ff;font-size:13px;padding:10px 18px;border-radius:22px;opacity:0;transition:.25s;pointer-events:none;z-index:99}
-.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
-.set{display:none}
-.set.show{display:block}
-.note{font-size:11px;color:#6d8798;background:#0c1a25;border-left:2px solid #2c6a85;padding:9px 11px;border-radius:0 8px 8px 0;line-height:1.6;margin-top:10px}
-.kv{display:flex;gap:8px;margin-bottom:8px;align-items:center}
-.kv label{flex:0 0 68px;font-size:11px;color:#7f9bad}
-.kv input{flex:1;min-width:0;background:#07101a;border:1px solid #1f3b4d;border-radius:7px;color:#cfe6f2;padding:8px 9px;font-size:12px;font-family:ui-monospace,monospace}
-</style>
-</head>
-<body>
-<div class="wrap">
-  <div class="hd">
-    <h1>赛博设备 · 遥控器</h1>
-    <div class="st" id="conn">● 在线 · EMQX</div>
-  </div>
-
-  <div class="tabs">
-    <div class="tab on" data-p="p1">控制台</div>
-    <div class="tab" data-p="p2">主题</div>
-    <div class="tab" data-p="p3">连接设置</div>
-  </div>
-
-  <div id="p1">
-    <div class="card">
-      <p class="lbl">实时画面 · 按需抓帧</p>
-      <div class="screen">
-        <img id="screenImg" src="img/r13_board_f1.png" alt="板子当前画面">
-        <span class="badge live" id="badge">LIVE · 抓帧</span>
-        <span class="corner" id="frameMeta">240×240 · 3s 前</span>
-      </div>
-      <div class="snapbar">
-        <button class="btn" id="snapBtn">抓取当前画面</button>
-        <button class="btn small" id="autoBtn">自动 10s</button>
-      </div>
-      <div class="hint">一帧原始 115KB，直接推流会几天耗尽 MQTT 免费流量（1GB/月）。默认只在点按时抓一帧；"自动 10s"是低频轮询，一个月约 30MB。</div>
-    </div>
-
-    <div class="card">
-      <p class="lbl">设备状态 · 1Hz 心跳</p>
-      <div class="row"><span class="k">当前主题</span><span class="v" id="sTheme">霓虹鱼缸</span></div>
-      <div class="row"><span class="k">帧率</span><span class="v" id="sFps">49 fps</span></div>
-      <div class="row"><span class="k">生物 / 食物</span><span class="v" id="sCount">7 / 0</span></div>
-      <div class="row"><span class="k">WiFi 信号</span><span class="v" id="sRssi">-51 dBm</span></div>
-      <div class="row"><span class="k">链路延迟</span><span class="v" id="sPing">~180 ms</span></div>
-    </div>
-
-    <div class="card">
-      <p class="lbl">操作 · 由 theme.json actions 生成</p>
-      <div class="acts" id="acts"></div>
-    </div>
-
-    <div class="card">
-      <p class="lbl">指令日志（发布 → cmd topic）</p>
-      <div class="log" id="log">等待操作…</div>
-    </div>
-  </div>
-
-  <div id="p2" style="display:none">
-    <div class="card">
-      <p class="lbl">主题墙 · 热切换</p>
-      <div class="themes" id="themes"></div>
-      <div class="note">界面不认识任何主题：主题列表、按钮、参数全部来自设备返回的 schema。新增主题不用改 H5。</div>
-    </div>
-    <div class="card">
-      <p class="lbl">参数 · schema 控件（示例：冬季）</p>
-      <div style="font-size:12px;color:#9fb8c8">雪量 <span id="pv1" style="float:right;color:#7fe3ff">55</span></div>
-      <input type="range" id="pRange" min="0" max="100" value="55">
-      <div class="row"><span class="k">暴雪模式</span><span class="v" style="color:#69d6a8">关 · 摇一摇可触发</span></div>
-      <div class="hint">params 字段目前只有 6 个主题共 12 项，板端需补 /api/meta 后才能完整渲染。原型先展示控件形态。</div>
-    </div>
-  </div>
-
-  <div id="p3" style="display:none">
-    <div class="card">
-      <p class="lbl">MQTT 中继配置</p>
-      <div class="kv"><label>Broker</label><input id="mBroker" value="k9151af8.ala.cn-shenzhen.emqxsl.cn"></div>
-      <div class="kv"><label>WSS 端口</label><input id="mPort" value="8084"></div>
-      <div class="kv"><label>设备 ID</label><input id="mId" value="neon_zjh"></div>
-      <div class="kv"><label>用户名</label><input id="mUser" value="test"></div>
-      <div class="kv"><label>密码</label><input id="mPass" type="password" value="123456"></div>
-      <div class="kv"><label>访问口令</label><input id="mPin" type="password" value="1234"></div>
-      <button class="btn" id="saveCfg" style="margin-top:6px">连接 EMQX</button>
-      <div class="hint" id="mqttHint">点「连接 EMQX」建立 WSS 连接。连上后按钮会真发指令到 broker，状态从 state topic 订阅。</div>
-    </div>
-    <div class="note">
-      <b>两个口令别混：</b><br>
-      · <b>EMQX 账号密码</b>——板子和 H5 都填同一份，用来连 broker；topic 按设备 ID 隔离。<br>
-      · <b>访问口令</b>——只挡"谁能打开这个页面"，是弱保护，别当成安全边界。<br>
-      真要防别人乱控，靠的是 broker 账号 + topic 权限，不是页面口令。
-    </div>
-    <div class="card">
-      <p class="lbl">双工链路</p>
-      <div class="row"><span class="k">H5 → 板子</span><span class="v" style="font-size:10px">publish cs/neon_zjh/cmd</span></div>
-      <div class="row"><span class="k">板子 → H5</span><span class="v" style="font-size:10px">subscribe cs/neon_zjh/state</span></div>
-      <div class="row"><span class="k">抓帧</span><span class="v" style="font-size:10px">cmd:{"t":"snap"} → state:{"img":"..."}</span></div>
-    </div>
-  </div>
-</div>
-
-<div class="toast" id="toast">已发送</div>
-
-<script>
-const themes=[
-  {id:'neon',nm:'霓虹鱼缸',vr:'v2.5.6',img:'img/r13_board_f1.png',acts:[['投喂 🍤','primary'],['🐠 鱼',''],['🪼 水母',''],['🦀 螃蟹',''],['⭐ 海星',''],['🐴 海马',''],['🐟 鳐鱼',''],['🪸 珊瑚',''],['重置生物','danger']]},
-  {id:'fireworks',nm:'春节烟花',vr:'v2.4.1',img:'img/board_fireworks.png',acts:[['烟花 🎆','primary'],['舞狮 🦁',''],['重置','danger']]},
-  {id:'winter',nm:'冬季圣诞',vr:'v2.5.0',img:'img/board_winter.png',acts:[['大雪 ❄️','primary'],['雪橇 🛷',''],['重置','danger']]},
-  {id:'sponge',nm:'海绵宝宝',vr:'v2.4.1',img:'img/board_sponge.png',acts:[['挥网 🪼','primary'],['重置','danger']]},
-  {id:'halloween',nm:'万圣夜',vr:'v2.1.0',img:'img/cur_halloween.png',acts:[['幽灵 👻','primary'],['蝙蝠 🦇',''],['重置','danger']]}
-];
-let cur='neon', autoT=null, seq=0, mq=null;
-const $=id=>document.getElementById(id);
-function toast(t){const el=$('toast');el.textContent=t;el.classList.add('show');setTimeout(()=>el.classList.remove('show'),1400)}
-function log(s){const el=$('log');el.innerHTML=s+(el.innerHTML==='等待操作…'?'':'<br>'+el.innerHTML);}
-function connected(){return mq && mq.connected}
-function pub(obj){
-  if(connected()){
-    mq.publish('cs/'+$('mId').value+'/cmd', JSON.stringify(obj));
-    return true;
-  }
-  // 没连上：立刻重连一次并提示，不让用户以为指令发出去了
-  if(!mq) mqttConnect();
-  toast('未连接，正在重连…请稍后再点');
-  return false;
-}
-function setConn(ok,txt){
-  const el=$('conn');el.className='st'+(ok?'':' off');el.textContent=txt;
-}
-function mqttConnect(){
-  if(typeof mqtt==='undefined'){$('mqttHint').textContent='MQTT.js 未加载（CDN 不可达），请用模拟模式';toast('MQTT.js 未加载');return}
-  const url='wss://'+$('mBroker').value+':'+$('mPort').value+'/mqtt';
-  try{
-    mq=mqtt.connect(url,{username:$('mUser').value,password:$('mPass').value,
-      clientId:'h5_'+Math.random().toString(16).slice(2,8),keepalive:30,reconnectPeriod:5000});
-    mq.on('connect',()=>{
-      setConn(true,'● 在线 · EMQX');$('mqttHint').textContent='已连接 '+url+' · 订阅 cs/'+$('mId').value+'/state';
-      mq.subscribe('cs/'+$('mId').value+'/state');
-      toast('MQTT 已连接');
-      log('← MQTT CONNECTED  '+url);
-    });
-    mq.on('message',(topic,msg)=>{
-      let d={};try{d=JSON.parse(msg.toString())}catch(e){}
-      log('← '+topic+'  '+msg.toString().slice(0,90));
-      if(typeof d.count==='number') $('sCount').textContent=d.count+' / '+(d.food||0);
-      if(typeof d.fps==='number') $('sFps').textContent=d.fps+' fps';
-      if(typeof d.rssi==='number') $('sRssi').textContent=d.rssi+' dBm';
-    });
-    mq.on('error',e=>{setConn(false,'● 离线 · 重连中');$('mqttHint').textContent='连接失败：'+e.message+'（检查账号/ACL/网络）';log('× MQTT ERROR '+e.message)});
-    mq.on('close',()=>setConn(false,'● 离线 · 重连中'));
-  }catch(e){$('mqttHint').textContent='连接异常：'+e.message;toast('连接异常')}
-}
-function renderActs(){
-  const t=themes.find(x=>x.id===cur);
-  $('acts').innerHTML=t.acts.map((a,i)=>`<div class="act ${a[1]}" data-i="${i}">${a[0]}</div>`).join('');
-  document.querySelectorAll('.act').forEach(el=>el.onclick=()=>{
-    const a=t.acts[+el.dataset.i][0];
-    var ct='act';
-    if(cur==='neon') ct=a.includes('投喂')?'feed':(a.includes('重置')?'reset':'add');
-    else if(cur==='winter') ct=a.includes('大雪')?'snow':'sleigh';
-    const cmd={t:ct};
-    if(ct==='add'){
-      const k=a.includes('鱼')&&!a.includes('鳐')?'fish':a.includes('水母')?'jelly':a.includes('螃蟹')?'crab':a.includes('海星')?'star':a.includes('海马')?'seahorse':a.includes('鳐')?'ray':'coral';
-      cmd.kind=k;
-    }
-    const sent=pub(cmd);seq++;
-    log(`→ cs/${$('mId').value}/cmd  ${JSON.stringify(cmd)} #${seq}`+(sent?'':'  [模拟]'));
-    toast((sent?'已发送：':'模拟：')+a);
-    if(!sent) setTimeout(()=>log(`← cs/${$('mId').value}/state  {"ok":1,"seq":${seq}}  [模拟]`),260);
-  });
-}
-function renderThemes(){
-  $('themes').innerHTML=themes.map(t=>`<div class="th ${t.id===cur?'on':''}" data-id="${t.id}"><img src="${t.img}"><div class="nm">${t.nm}</div><div class="vr">${t.vr}</div></div>`).join('');
-  document.querySelectorAll('.th').forEach(el=>el.onclick=()=>{
-    cur=el.dataset.id;renderThemes();renderActs();
-    $('sTheme').textContent=themes.find(t=>t.id===cur).nm;
-    $('screenImg').src=themes.find(t=>t.id===cur).img;
-    const sent=pub({t:'theme',id:cur});
-    log(`→ cs/${$('mId').value}/cmd  {"t":"theme","id":"${cur}"}`+(sent?'':'  [模拟]'));
-    toast((sent?'已切换：':'模拟切换：')+$('sTheme').textContent);
-  });
-}
-document.querySelectorAll('.tab').forEach(el=>el.onclick=()=>{
-  document.querySelectorAll('.tab').forEach(x=>x.classList.remove('on'));el.classList.add('on');
-  ['p1','p2','p3'].forEach(p=>$(p).style.display=p===el.dataset.p?'block':'none');
-});
-const frames=['img/r13_board_f1.png','img/r13_board_f3.png','img/r12_board_f0.png','img/r12_board_f2.png'];
-let fi=0;
-function snap(){fi=(fi+1)%frames.length;$('screenImg').src=frames[fi];$('frameMeta').textContent='240×240 · 刚刚';const sent=pub({t:'snap'});toast('已抓取新帧');log(`→ cs/${$('mId').value}/cmd  {"t":"snap"}`+(sent?'  ← 等待 state 图片':'  [模拟帧]'))}
-$('snapBtn').onclick=snap;
-$('autoBtn').onclick=()=>{if(autoT){clearInterval(autoT);autoT=null;$('autoBtn').textContent='自动 10s';toast('已关闭自动抓帧')}else{autoT=setInterval(snap,10000);$('autoBtn').textContent='关闭自动';toast('每 10 秒抓一帧')}};
-$('pRange').oninput=e=>$('pv1').textContent=e.target.value;
-$('saveCfg').onclick=()=>{log('配置：broker='+$('mBroker').value+' port='+$('mPort').value+' id='+$('mId').value+' user='+$('mUser').value);mqttConnect()};
-renderActs();renderThemes();
-// 打开页面自动连接 EMQX（无需手动去设置页点按钮）
-setConn(false,'● 连接中…');
-mqttConnect();
-setInterval(()=>{$('sFps').textContent=(44+Math.floor(Math.random()*12))+' fps';$('sRssi').textContent=(-48-Math.floor(Math.random()*10))+' dBm';$('sPing').textContent='~'+(150+Math.floor(Math.random()*70))+' ms'},2000);
-</script>
-</body>
-</html>
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>赛博设备 · 手机遥控器（高保真原型）</title>
+<script async src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-analytics@latest/lib/analytics.global.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@4.3.8/dist/mqtt.min.js"></script>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0;background:#05080f;color:#d6e2ef;font-family:system-ui,-apple-security,"PingFang SC",sans-serif}
+.wrap{max-width:430px;margin:0 auto;padding:12px 14px 30px}
+.hd{display:flex;align-items:center;justify-content:space-between;padding:8px 2px 14px}
+.hd h1{font-size:16px;letter-spacing:2px;margin:0;color:#7fe3ff;font-weight:600}
+.hd .st{font-size:11px;padding:5px 9px;border-radius:20px;background:#0b1a24;border:1px solid #1d4a5c;color:#69d6a8}
+.hd .st.off{color:#ff8a8a;border-color:#5a2626;background:#1a0f0f}
+.card{background:linear-gradient(160deg,#0a121c,#0e1824);border:1px solid #1c3040;border-radius:14px;padding:14px;margin-bottom:14px}
+.lbl{font-size:11px;letter-spacing:1.5px;color:#5f7d92;margin:0 0 10px;text-transform:uppercase}
+.screen{position:relative;width:100%;aspect-ratio:1/1;background:#000;border-radius:10px;overflow:hidden;border:1px solid #1e3a4c;display:flex;align-items:center;justify-content:center}
+.screen img{width:100%;height:100%;object-fit:contain;image-rendering:pixelated}
+.screen .badge{position:absolute;top:8px;left:8px;font-size:10px;padding:4px 8px;border-radius:6px;background:rgba(6,14,22,.85);border:1px solid #2a5a70;color:#7fe3ff;letter-spacing:.5px}
+.screen .badge.live::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:#5ce6a0;margin-right:5px;vertical-align:1px;animation:blink 1.6s infinite}
+@keyframes blink{50%{opacity:.3}}
+.screen .corner{position:absolute;right:8px;bottom:8px;font-size:10px;color:#7d94a6;background:rgba(6,14,22,.8);padding:3px 7px;border-radius:5px}
+.snapbar{display:flex;align-items:center;gap:8px;margin-top:10px}
+.btn{flex:1;background:#0d1d2a;border:1px solid #28536b;color:#9fe3f2;border-radius:9px;padding:10px 6px;font-size:13px;cursor:pointer;transition:.12s}
+.btn:active{background:#1d4066;transform:scale(.97)}
+.btn.small{flex:0 0 auto;padding:9px 12px;font-size:12px}
+.hint{font-size:10px;color:#557084;line-height:1.5;margin-top:8px}
+.themes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;padding-bottom:2px}
+.th{background:#0b1620;border:1px solid #1c3444;border-radius:10px;padding:7px;text-align:center;cursor:pointer;transition:.15s;min-width:0}
+.th.on{border-color:#4fc7e8;background:#102837;box-shadow:0 0 0 1px #2a6d87 inset}
+.th img{width:100%;aspect-ratio:1/1;object-fit:contain;background:#000;border-radius:6px;display:block}
+.th .nm{font-size:11px;margin-top:6px;color:#b9d2e0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.th .vr{font-size:9px;color:#58788a;margin-top:1px}
+.acts{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.act{background:#0e1f2c;border:1px solid #24485e;border-radius:10px;padding:11px 3px;text-align:center;font-size:12px;color:#a8dced;cursor:pointer;transition:.12s;min-height:52px;display:flex;align-items:center;justify-content:center}
+.act:active{transform:scale(.94);background:#173b52}
+.act.primary{background:#2a1d10;border-color:#8a5a1a;color:#e3b06a;grid-column:span 3;font-size:15px;padding:14px}
+.act.danger{color:#ff9a9a;border-color:#5a2c2c;background:#1a1010}
+.row{display:flex;align-items:center;justify-content:space-between;font-size:12px;padding:9px 0;border-bottom:1px solid #152838}
+.row:last-child{border-bottom:none}
+.row .k{color:#8aa6b7}
+.row .v{color:#cfe6f2;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:#4fc7e8;margin:6px 0}
+.tabs{display:flex;gap:6px;background:#0a141e;border:1px solid #1c3040;border-radius:10px;padding:4px;margin-bottom:12px}
+.tab{flex:1;text-align:center;padding:8px 0;font-size:12px;color:#7d98a9;border-radius:7px;cursor:pointer}
+.tab.on{background:#163345;color:#9fe3f2}
+.log{font-family:ui-monospace,monospace;font-size:10px;color:#5d8ba1;line-height:1.7;max-height:90px;overflow:auto;background:#060d14;border-radius:8px;padding:8px;margin-top:8px}
+.toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(20px);background:#123a4d;border:1px solid #3a86a3;color:#bfe8ff;font-size:13px;padding:10px 18px;border-radius:22px;opacity:0;transition:.25s;pointer-events:none;z-index:99}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.set{display:none}
+.set.show{display:block}
+.note{font-size:11px;color:#6d8798;background:#0c1a25;border-left:2px solid #2c6a85;padding:9px 11px;border-radius:0 8px 8px 0;line-height:1.6;margin-top:10px}
+.kv{display:flex;gap:8px;margin-bottom:8px;align-items:center}
+.kv label{flex:0 0 68px;font-size:11px;color:#7f9bad}
+.kv input{flex:1;min-width:0;background:#07101a;border:1px solid #1f3b4d;border-radius:7px;color:#cfe6f2;padding:8px 9px;font-size:12px;font-family:ui-monospace,monospace}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hd">
+    <h1>赛博设备 · 遥控器 <span style="font-size:11px;color:#8ab4f8;font-weight:normal">v1.1.0</span></h1>
+    <div class="st" id="conn">● 在线 · EMQX</div>
+  </div>
+
+  <div class="tabs">
+    <div class="tab on" data-p="p1">控制台</div>
+    <div class="tab" data-p="p2">主题</div>
+    <div class="tab" data-p="p3">连接设置</div>
+  </div>
+
+  <div id="p1">
+    <div class="card">
+      <p class="lbl">实时画面 · 按需抓帧</p>
+      <div class="screen">
+        <img id="screenImg" src="img/r13_board_f1.png" alt="板子当前画面">
+        <span class="badge live" id="badge">LIVE · 抓帧</span>
+        <span class="corner" id="frameMeta">240×240 · 3s 前</span>
+      </div>
+      <div class="snapbar">
+        <button class="btn" id="snapBtn">抓取当前画面</button>
+        <button class="btn small" id="autoBtn">自动 10s</button>
+      </div>
+      <div class="hint">一帧原始 115KB，直接推流会几天耗尽 MQTT 免费流量（1GB/月）。默认只在点按时抓一帧；"自动 10s"是低频轮询，一个月约 30MB。</div>
+    </div>
+
+    <div class="card">
+      <p class="lbl">设备状态 · 1Hz 心跳</p>
+      <div class="row"><span class="k">当前主题</span><span class="v" id="sTheme">霓虹鱼缸</span></div>
+      <div class="row"><span class="k">帧率</span><span class="v" id="sFps">49 fps</span></div>
+      <div class="row"><span class="k">生物 / 食物</span><span class="v" id="sCount">7 / 0</span></div>
+      <div class="row"><span class="k">WiFi 信号</span><span class="v" id="sRssi">-51 dBm</span></div>
+      <div class="row"><span class="k">链路延迟</span><span class="v" id="sPing">~180 ms</span></div>
+    </div>
+
+    <div class="card">
+      <p class="lbl">操作 · 由 theme.json actions 生成</p>
+      <div class="acts" id="acts"></div>
+    </div>
+
+    <div class="card">
+      <p class="lbl">指令日志（发布 → cmd topic）</p>
+      <div class="log" id="log">等待操作…</div>
+    </div>
+  </div>
+
+  <div id="p2" style="display:none">
+    <div class="card">
+      <p class="lbl">主题墙 · 热切换</p>
+      <div class="themes" id="themes"></div>
+      <div class="note">界面不认识任何主题：主题列表、按钮、参数全部来自设备返回的 schema。新增主题不用改 H5。</div>
+    </div>
+    <div class="card">
+      <p class="lbl">实时参数 · 拖动即下发</p>
+      <div id="paramList"></div>
+      <div class="hint">参数由主题 schema 生成，拖动滑杆立即发 {"t":"cfg","p":{...}} 到板子，无需重启主题。</div>
+    </div>
+  </div>
+
+  <div id="p3" style="display:none">
+    <div class="card">
+      <p class="lbl">MQTT 中继配置</p>
+      <div class="kv"><label>Broker</label><input id="mBroker" value="k9151af8.ala.cn-shenzhen.emqxsl.cn"></div>
+      <div class="kv"><label>WSS 端口</label><input id="mPort" value="8084"></div>
+      <div class="kv"><label>设备 ID</label><input id="mId" value="neon_zjh"></div>
+      <div class="kv"><label>用户名</label><input id="mUser" value="test"></div>
+      <div class="kv"><label>密码</label><input id="mPass" type="password" value="123456"></div>
+      <div class="kv"><label>访问口令</label><input id="mPin" type="password" value="1234"></div>
+      <button class="btn" id="saveCfg" style="margin-top:6px">连接 EMQX</button>
+      <div class="hint" id="mqttHint">点「连接 EMQX」建立 WSS 连接。连上后按钮会真发指令到 broker，状态从 state topic 订阅。</div>
+    </div>
+    <div class="note">
+      <b>两个口令别混：</b><br>
+      · <b>EMQX 账号密码</b>——板子和 H5 都填同一份，用来连 broker；topic 按设备 ID 隔离。<br>
+      · <b>访问口令</b>——只挡"谁能打开这个页面"，是弱保护，别当成安全边界。<br>
+      真要防别人乱控，靠的是 broker 账号 + topic 权限，不是页面口令。
+    </div>
+    <div class="card">
+      <p class="lbl">双工链路</p>
+      <div class="row"><span class="k">H5 → 板子</span><span class="v" style="font-size:10px">publish cs/neon_zjh/cmd</span></div>
+      <div class="row"><span class="k">板子 → H5</span><span class="v" style="font-size:10px">subscribe cs/neon_zjh/state</span></div>
+      <div class="row"><span class="k">抓帧</span><span class="v" style="font-size:10px">cmd:{"t":"snap"} → state:{"img":"..."}</span></div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast">已发送</div>
+
+<script>
+const themes=[
+  {id:'neon',nm:'霓虹鱼缸',vr:'v2.5.6',img:'img/r13_board_f1.png',acts:[['投喂 🍤','primary'],['🐠 鱼',''],['🪼 水母',''],['🦀 螃蟹',''],['⭐ 海星',''],['🐴 海马',''],['🐟 鳐鱼',''],['🪸 珊瑚',''],['重置生物','danger']]},
+  {id:'fireworks',nm:'春节烟花',vr:'v2.4.2',img:'img/board_fireworks.png',acts:[['烟花 🎆','primary'],['空中开花 💥',''],['舞狮作揖 🙇',''],['舞狮跃起 🐉',''],['托举站立 🏮',''],['重置','danger']]},
+  {id:'winter',nm:'冬季圣诞',vr:'v2.5.0',img:'img/board_winter.png',acts:[['大雪 ❄️','primary'],['雪橇 🛷',''],['重置','danger']]},
+  {id:'sponge',nm:'海绵宝宝',vr:'v2.4.1',img:'img/board_sponge.png',acts:[['挥网 🪼','primary'],['重置','danger']]},
+  {id:'halloween',nm:'万圣夜',vr:'v2.2.0',img:'img/cur_halloween.png',acts:[['幽灵 👻','primary'],['蝙蝠 🦇',''],['南瓜 🎃',''],['幽灵群舞 💃',''],['蝙蝠惊飞 🦇',''],['重置','danger']]}
+];
+// 主题参数 schema（真实来自各 theme.json；板端 /api/meta 就绪后改为动态拉取）
+const SCHEMA={
+  neon:[{k:'fishSpeed',label:'鱼游动速度',min:20,max:300,def:100,unit:'%'},
+        {k:'plantSpeed',label:'水草摆动速度',min:10,max:300,def:100,unit:'%'}],
+  winter:[{k:'snow',label:'雪花数量',min:10,max:46,def:18,unit:''},
+          {k:'wind',label:'风力',min:0,max:3,def:1,unit:''}],
+  fireworks:[{k:'density',label:'烟花密度',min:1,max:6,def:3,unit:''},
+             {k:'size',label:'每朵粒子数',min:12,max:40,def:22,unit:''}],
+  sponge:[{k:'jelly',label:'水母数量',min:2,max:8,def:3,unit:''}],
+  halloween:[], aquarium:[]
+};
+let cur=(function(){try{return localStorage.getItem('cyber_cur')||'neon'}catch(e){return 'neon'}})(), autoT=null, seq=0, mq=null;
+const SNAP={parts:[],n:0};
+let themeCmdAt=0;
+const $=id=>document.getElementById(id);
+function toast(t){const el=$('toast');el.textContent=t;el.classList.add('show');setTimeout(()=>el.classList.remove('show'),1400)}
+function log(s){const el=$('log');el.innerHTML=s+(el.innerHTML==='等待操作…'?'':'<br>'+el.innerHTML);}
+function connected(){return mq && mq.connected}
+function pub(obj){
+  if(connected()){
+    mq.publish('cs/'+$('mId').value+'/cmd', JSON.stringify(obj));
+    return true;
+  }
+  // 没连上：立刻重连一次并提示，不让用户以为指令发出去了
+  if(!mq) mqttConnect();
+  toast('未连接，正在重连…请稍后再点');
+  return false;
+}
+function setConn(ok,txt){
+  const el=$('conn');el.className='st'+(ok?'':' off');el.textContent=txt;
+}
+function mqttConnect(){
+  if(typeof mqtt==='undefined'){$('mqttHint').textContent='MQTT.js 未加载（CDN 不可达），请用模拟模式';toast('MQTT.js 未加载');return}
+  const url='wss://'+$('mBroker').value+':'+$('mPort').value+'/mqtt';
+  try{
+    mq=mqtt.connect(url,{username:$('mUser').value,password:$('mPass').value,
+      clientId:'h5_'+Math.random().toString(16).slice(2,8),keepalive:30,reconnectPeriod:5000});
+    mq.on('connect',()=>{
+      setConn(true,'● 在线 · EMQX');$('mqttHint').textContent='已连接 '+url+' · 订阅 cs/'+$('mId').value+'/state';
+      mq.subscribe('cs/'+$('mId').value+'/state');
+      pub({t:'ping'});   // 立刻要一帧 state（含板子真实主题），不等 5s 心跳
+      toast('MQTT 已连接');
+      log('← MQTT CONNECTED  '+url);
+    });
+    mq.on('message',(topic,msg)=>{
+      let d={};try{d=JSON.parse(msg.toString())}catch(e){}
+      // 抓帧回传分块（i/n/d）：拼完整帧后画到 screenImg，不刷日志
+      if(typeof d.i==='number' && typeof d.d==='string'){
+        SNAP.parts[d.i]=d.d; SNAP.n=d.n;
+        let got=0; for(let k=0;k<SNAP.n;k++) if(SNAP.parts[k]!==undefined) got++;
+        $('frameMeta').textContent='240×240 · 回帧中 '+got+'/'+SNAP.n;
+        if(got===SNAP.n){
+          try{
+            const bin=atob(SNAP.parts.join(''));
+            const cv=document.createElement('canvas');cv.width=240;cv.height=240;
+            const cx=cv.getContext('2d');const im=cx.createImageData(240,240);
+            for(let p=0;p<240*240;p++){
+              const v=(bin.charCodeAt(p*2)<<8)|bin.charCodeAt(p*2+1);
+              im.data[p*4]=((v>>11)&31)*255/31|0; im.data[p*4+1]=((v>>5)&63)*255/63|0;
+              im.data[p*4+2]=(v&31)*255/31|0; im.data[p*4+3]=255;
+            }
+            cx.putImageData(im,0,0);
+            $('screenImg').src=cv.toDataURL();
+            $('frameMeta').textContent='240×240 · 实时回帧 '+new Date().toLocaleTimeString();
+            log('← 收到板子实时帧 240×240（'+SNAP.n+' 块）');
+            toast('已收到板子实时画面');
+          }catch(e){ log('× 拼帧失败 '+e.message); }
+          SNAP.parts=[];SNAP.n=0;
+        }
+        return;
+      }
+      log('← '+topic+'  '+msg.toString().slice(0,90));
+      // 板子当前主题同步（H5 的"当前主题"以板子回报为准；刚点过主题 6.5s 内忽略旧状态）
+      if(typeof d.theme==='string' && themes.some(t=>t.id===d.theme) && Date.now()-themeCmdAt>6500){
+        if(d.theme!==cur){
+          cur=d.theme; try{localStorage.setItem('cyber_cur',cur)}catch(e){}; renderThemes(); renderActs(); renderParams();
+          $('sTheme').textContent=themes.find(t=>t.id===cur).nm;
+          $('screenImg').src=themes.find(t=>t.id===cur).img;
+          toast('板子当前主题：'+$('sTheme').textContent);
+        } else {
+          $('sTheme').textContent=themes.find(t=>t.id===cur).nm;
+        }
+      }
+      if(typeof d.count==='number') $('sCount').textContent=d.count+' / '+(d.food||0);
+      if(typeof d.fps==='number') $('sFps').textContent=d.fps+' fps';
+      if(typeof d.rssi==='number') $('sRssi').textContent=d.rssi+' dBm';
+      // 参数回显：板子确认后的值同步到滑杆（证明指令真生效）
+      for(const k of ['fishSpeed','plantSpeed']){
+        if(typeof d[k]==='number'){
+          const el=$('pr_'+k), lb=$('pv_'+k);
+          if(el && +el.value!==d[k]){
+            el.value=d[k];
+            const spec=(SCHEMA[cur]||[]).find(p=>p.k===k);
+            if(lb&&spec) lb.textContent=d[k]+spec.unit;
+            toast(k+' 已同步为板子值 '+d[k]);
+          }
+        }
+      }
+    });
+    mq.on('error',e=>{setConn(false,'● 离线 · 重连中');$('mqttHint').textContent='连接失败：'+e.message+'（检查账号/ACL/网络）';log('× MQTT ERROR '+e.message)});
+    mq.on('close',()=>setConn(false,'● 离线 · 重连中'));
+  }catch(e){$('mqttHint').textContent='连接异常：'+e.message;toast('连接异常')}
+}
+function renderActs(){
+  const t=themes.find(x=>x.id===cur);
+  $('acts').innerHTML=t.acts.map((a,i)=>`<div class="act ${a[1]}" data-i="${i}">${a[0]}</div>`).join('');
+  document.querySelectorAll('.act').forEach(el=>el.onclick=()=>{
+    const a=t.acts[+el.dataset.i][0];
+    var ct='act';
+    if(cur==='neon') ct=a.includes('投喂')?'feed':(a.includes('重置')?'reset':'add');
+    else if(cur==='winter') ct=a.includes('大雪')?'snow':'sleigh';
+    else if(cur==='fireworks') ct=a.includes('重置')?'reset':a.includes('空中')?'burst':a.includes('作揖')?'bow':a.includes('跃起')?'hop':a.includes('托举')?'lift':'launch';
+    else if(cur==='halloween') ct=a.includes('重置')?'reset':a.includes('群舞')?'dance':a.includes('惊飞')?'scatter':'add';
+    const cmd={t:ct};
+    if(ct==='add'){
+      const k=cur==='halloween'?(a.includes('蝙蝠')?'bat':a.includes('南瓜')?'pkn':'gho')
+        :(a.includes('鱼')&&!a.includes('鳐')?'fish':a.includes('水母')?'jelly':a.includes('螃蟹')?'crab':a.includes('海星')?'star':a.includes('海马')?'seahorse':a.includes('鳐')?'ray':'coral');
+      cmd.kind=k;
+    }
+    const sent=pub(cmd);seq++;
+    log(`→ cs/${$('mId').value}/cmd  ${JSON.stringify(cmd)} #${seq}`+(sent?'':'  [模拟]'));
+    toast((sent?'已发送：':'模拟：')+a);
+    if(!sent) setTimeout(()=>log(`← cs/${$('mId').value}/state  {"ok":1,"seq":${seq}}  [模拟]`),260);
+  });
+}
+function renderThemes(){
+  $('themes').innerHTML=themes.map(t=>`<div class="th ${t.id===cur?'on':''}" data-id="${t.id}"><img src="${t.img}"><div class="nm">${t.nm}</div><div class="vr">${t.vr}</div></div>`).join('');
+  document.querySelectorAll('.th').forEach(el=>el.onclick=()=>{
+    cur=el.dataset.id;try{localStorage.setItem('cyber_cur',cur)}catch(e){};renderThemes();renderActs();renderParams();
+    $('sTheme').textContent=themes.find(t=>t.id===cur).nm;
+    $('screenImg').src=themes.find(t=>t.id===cur).img;
+    const sent=pub({t:'theme',id:cur});
+    themeCmdAt=Date.now();
+    log(`→ cs/${$('mId').value}/cmd  {"t":"theme","id":"${cur}"}`+(sent?'':'  [模拟]'));
+    toast((sent?'已切换：':'模拟切换：')+$('sTheme').textContent);
+  });
+}
+document.querySelectorAll('.tab').forEach(el=>el.onclick=()=>{
+  document.querySelectorAll('.tab').forEach(x=>x.classList.remove('on'));el.classList.add('on');
+  ['p1','p2','p3'].forEach(p=>$(p).style.display=p===el.dataset.p?'block':'none');
+});
+let fi=0;
+function snap(){
+  // 不再换成本地截图（原来会把春节画面错换成鱼缸图）——只发指令，等板子回帧；
+  // 板子回帧前保持当前主题画面不动。
+  const sent=pub({t:'snap'});
+  SNAP.parts=[];SNAP.n=0;
+  $('frameMeta').textContent=sent?'240×240 · 等待板子回帧…':'240×240 · 未连接';
+  toast(sent?'已请求抓帧':'未连接，抓帧未发出');
+  log(`→ cs/${$('mId').value}/cmd  {"t":"snap"}`+(sent?'  ← 等待板子回帧':'  [模拟]'));
+}
+$('snapBtn').onclick=snap;
+$('autoBtn').onclick=()=>{if(autoT){clearInterval(autoT);autoT=null;$('autoBtn').textContent='自动 10s';toast('已关闭自动抓帧')}else{autoT=setInterval(snap,10000);$('autoBtn').textContent='关闭自动';toast('每 10 秒抓一帧')}};
+function renderParams(){
+  const ps=SCHEMA[cur]||[];
+  if(!ps.length){$('paramList').innerHTML='<div class="hint">该主题暂无可调参数</div>';return}
+  $('paramList').innerHTML=ps.map(p=>
+    `<div style="margin-bottom:12px"><div style="font-size:12px;color:#9fb8c8">${p.label} <span id="pv_${p.k}" style="float:right;color:#7fe3ff">${p.def}${p.unit}</span></div>`+
+    `<input type="range" id="pr_${p.k}" min="${p.min}" max="${p.max}" value="${p.def}" data-k="${p.k}" data-u="${p.unit}"></div>`).join('');
+  document.querySelectorAll('#paramList input[type=range]').forEach(el=>{
+    el.oninput=()=>{
+      const k=el.dataset.k,v=+el.value;
+      $('pv_'+k).textContent=v+el.dataset.u;
+    };
+    el.onchange=()=>{
+      const k=el.dataset.k,v=+el.value;
+      const sent=pub({t:'cfg',p:{[k]:v}});
+      log(`→ cs/${$('mId').value}/cmd  {"t":"cfg","p":{"${k}":${v}}}`+(sent?'':'  [模拟]'));
+      toast((sent?'已下发：':'模拟：')+k+'='+v);
+    };
+  });
+}
+$('saveCfg').onclick=()=>{log('配置：broker='+$('mBroker').value+' port='+$('mPort').value+' id='+$('mId').value+' user='+$('mUser').value);mqttConnect()};
+renderActs();renderThemes();renderParams();
+// 打开页面自动连接 EMQX（无需手动去设置页点按钮）
+setConn(false,'● 连接中…');
+mqttConnect();
+// fps/rssi 由板子 state 实时回填，不再用随机数假装实时数据
+</script>
+</body>
+</html>

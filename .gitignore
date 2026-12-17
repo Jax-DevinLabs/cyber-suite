@@ -34,3 +34,6 @@ docs/refs/github/
 # 主题精灵 bin 必须入库：否则从 git 恢复后主题缺精灵数据（需重跑 bake.py 才能用）
 # 单主题约 50-330KB，总量可控
 !device/firmware/themes/*/*.bin
+
+# 版本归档：固件归档里的 cfg.json 含 MQTT 账号密码，不进仓库
+device/releases/*/cfg.json
