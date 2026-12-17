@@ -37,3 +37,4 @@ docs/refs/github/
 
 # 版本归档：固件归档里的 cfg.json 含 MQTT 账号密码，不进仓库
 device/releases/*/cfg.json
+.wrangler/
