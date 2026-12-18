@@ -43,7 +43,7 @@ import random
 import gc
 import sys
 
-from vecfish import draw_ray as _draw_ray_vec, draw_ray_side as _draw_ray_side  # 矢量鳐鱼（俯视 v6 / 侧视 v7）
+from vecfish import draw_ray as _draw_ray_vec, draw_ray_side as _draw_ray_side, draw_ray_ref as _draw_ray_ref  # 矢量鳐鱼
 
 W = 240
 H = 240
@@ -460,8 +460,8 @@ class Ray:
         # v7 侧视矢量鳐鱼：ray_side_a/b/c 轮廓顶点插值，翅膀波浪扇动
         # 整条鱼每帧实时重画，游动逻辑不变
         ph = self.fp / self.FLAP_T * 6.28318
-        _draw_ray_side(fb, W, int(self.x), int(self.y + self.bob),
-                       self.SCALE, ph, self.dir)
+        _draw_ray_ref(fb, W, int(self.x), int(self.y + self.bob),
+                      self.SCALE, ph, self.dir)
 
 
 def _bubble_patch(cv, x, y):
