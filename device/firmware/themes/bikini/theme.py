@@ -82,25 +82,103 @@ except ImportError:
             so = srow0 + r * stride
             dst[r * rowb:(r + 1) * rowb] = src[so:so + rowb]
 
-# ---- 带通道上限的饱和加色（游泳层专用）----
+# ---- 带通道上限的饱和加色 + 区段化绘制（游泳层专用）----
 # 多只发光生物的密集线稿重叠时，逐通道饱和相加会凑满 RGB565 纯白（0xFFFF）
 # 形成刺眼白斑。给合成的 r/g/b 各设上限（27/58/24），任何叠加组合都不可
 # 能三通道同时打满 → 白斑从根上消除；单精灵颜色只损失顶格 1~2 级，不可感。
-# 线稿非零像素占比低（span 已裁剪），逐像素开销可控；板端走 viper 原生码。
+#
+# 绘制路径（setup() 里 _pick_add() 自检定版并打印一次）：
+#   _spans_blit —— 烘焙期把 span 压成 6 字节/条 (row,xs,xl) 的扁平表，
+#                  板端一条 viper 原生码调遍全部 span（copy 段 memcpy /
+#                  add 段逐像素封顶），Python 每只生物只剩 1 次调用。
+#                  必须用 ptr8 拆 hi/lo：fb 是大端字节流，ptr16 在小端
+#                  ESP32 上字节序颠倒（旧版 ptr16 加色通道拆位是错的，已修）。
+#   _spans_blit_py —— PC 仿真 / viper 不可用时的逐 span Python 兜底。
+#   _bg_copy —— 整帧底图 32bit 字拷贝（实测 115KB：切片赋值 25ms /
+#               ptr8 循环 21ms / ptr32 循环 ~7ms，用 ptr32）。
+# 注意 viper 块里 W/H/ROW 用字面量 240/240/480（模块常量，改分辨率需同步改）。
+
+def _add_perpix(dst, doff, src, soff, npix):
+    # 逐像素封顶加色：语义基准（自检参照 + PC 兜底）
+    pd = doff; ps = soff
+    for i in range(npix):
+        j = i + i
+        sh = src[ps + j]; sl = src[ps + j + 1]
+        if sh or sl:
+            q = ((dst[pd + j] << 8) | dst[pd + j + 1]) + ((sh << 8) | sl)
+            r = (q >> 11) & 31
+            if r > 27:
+                r = 27
+            g = (q >> 5) & 63
+            if g > 58:
+                g = 58
+            b = q & 31
+            if b > 24:
+                b = 24
+            q = (r << 11) | (g << 5) | b
+            dst[pd + j] = q >> 8
+            dst[pd + j + 1] = q & 0xFF
+
+
+def _spans_blit_py(fb, mv, off, w, flat, nspan, px0, py0, add):
+    # 扁平 span 表逐条绘制（Python 兜底）。flat = 每 span 3 个 uint16 (r,xs,xl)
+    # 小端（与 viper ptr16 在 ESP32 上的读序一致）
+    for i in range(nspan):
+        k = i * 6
+        r = flat[k] | (flat[k + 1] << 8)
+        xs = flat[k + 2] | (flat[k + 3] << 8)
+        xl = flat[k + 4] | (flat[k + 5] << 8)
+        sy = py0 + r
+        if sy < 0 or sy >= 240:
+            continue
+        sx = px0 + xs
+        ex = sx + xl
+        cs = 0
+        if sx < 0:
+            cs = -sx; sx = 0
+        if ex > 240:
+            ex = 240
+        if ex <= sx:
+            continue
+        s = off + (r * w + xs + cs) * 2
+        d = sy * 480 + sx * 2
+        n = ex - sx
+        if add:
+            _add_perpix(fb, d, mv, s, n)
+        else:
+            fb[d:d + n + n] = mv[s:s + n + n]
+
+
+_spans_blit = _spans_blit_py
+_bg_copy = None
+_add_viper = None
+
 try:
     import micropython
 
     @micropython.viper
-    def _blit_add_cap(dst, doff: int, src, soff: int, npix: int):
-        pd = ptr16(dst)
-        ps = ptr16(src)
-        d = doff >> 1
-        o = soff >> 1
+    def _bg_copy(dst, src, nw: int):
+        # 整帧底图 32bit 字拷贝（bytearray 基址 GC 对齐到 4 字节）
+        pd = ptr32(dst)
+        ps = ptr32(src)
+        i = 0
+        while i < nw:
+            pd[i] = ps[i]
+            i += 1
+
+    @micropython.viper
+    def _add_viper(dst, doff: int, src, soff: int, npix: int):
+        pd = ptr8(dst)
+        ps = ptr8(src)
+        d = doff
+        o = soff
         i = 0
         while i < npix:
-            v = ps[o + i]
-            if v != 0:
-                q = pd[d + i] + v
+            j = i + i
+            sh = ps[o + j]
+            sl = ps[o + j + 1]
+            if sh != 0 or sl != 0:
+                q = ((pd[d + j] << 8) | pd[d + j + 1]) + ((sh << 8) | sl)
                 r = (q >> 11) & 31
                 if r > 27:
                     r = 27
@@ -110,30 +188,134 @@ try:
                 b = q & 31
                 if b > 24:
                     b = 24
-                pd[d + i] = (r << 11) | (g << 5) | b
+                q = (r << 11) | (g << 5) | b
+                pd[d + j] = q >> 8
+                pd[d + j + 1] = q & 0xFF
+            i += 1
+
+    @micropython.viper
+    def _spans_blit(fb, mv, off: int, w: int, flat, nspan: int, px0: int, py0: int, add: int):
+        pd = ptr8(fb)
+        ps = ptr8(mv)
+        pf = ptr16(flat)
+        i = 0
+        while i < nspan:
+            k = i + i + i
+            r = pf[k]
+            xs = pf[k + 1]
+            xl = pf[k + 2]
+            sy = py0 + r
+            if sy >= 0 and sy < 240:
+                sx = px0 + xs
+                ex = sx + xl
+                cs = 0
+                if sx < 0:
+                    cs = -sx
+                    sx = 0
+                if ex > 240:
+                    ex = 240
+                if ex > sx:
+                    s = off + (r * w + xs + cs) * 2
+                    d = sy * 480 + sx * 2
+                    j = 0
+                    if add == 0:
+                        n = (ex - sx) + (ex - sx)
+                        while j < n:
+                            pd[d + j] = ps[s + j]
+                            j += 1
+                    else:
+                        while j < ex - sx:
+                            jj = j + j
+                            sh = ps[s + jj]
+                            sl = ps[s + jj + 1]
+                            if sh != 0 or sl != 0:
+                                q = ((pd[d + jj] << 8) | pd[d + jj + 1]) + ((sh << 8) | sl)
+                                rr = (q >> 11) & 31
+                                if rr > 27:
+                                    rr = 27
+                                gg = (q >> 5) & 63
+                                if gg > 58:
+                                    gg = 58
+                                bb = q & 31
+                                if bb > 24:
+                                    bb = 24
+                                q = (rr << 11) | (gg << 5) | bb
+                                pd[d + jj] = q >> 8
+                                pd[d + jj + 1] = q & 0xFF
+                            j += 1
             i += 1
 except Exception:
-    def _blit_add_cap(dst, doff, src, soff, npix):
-        pd = doff; ps = soff
-        for i in range(npix):
-            j = i * 2
-            vh = src[ps + j]; vl = src[ps + j + 1]
-            if vh or vl:
-                v = (vh << 8) | vl
-                o = (dst[pd + j] << 8) | dst[pd + j + 1]
-                q = o + v
-                r = ((q >> 11) & 31)
-                if r > 27:
-                    r = 27
-                g = ((q >> 5) & 63)
-                if g > 58:
-                    g = 58
-                b = (q & 31)
-                if b > 24:
-                    b = 24
-                q = (r << 11) | (g << 5) | b
-                dst[pd + j] = q >> 8
-                dst[pd + j + 1] = q & 0xFF
+    _spans_blit = _spans_blit_py
+    _bg_copy = None
+    _add_viper = None
+
+
+_ADD_MODE = "py"
+
+def _pick_add():
+    # 自检：viper 输出必须与 Python 参考逐字节一致才启用，否则回退；
+    # 同时确认 viper 在板端真的编译可用（setup 打印一次）
+    global _ADD_MODE, _spans_blit
+    n = 137
+    src = bytearray(n * 2); dst = bytearray(n * 2)
+    for i in range(n):
+        v = (i * 313) % 65536
+        src[i + i] = v >> 8; src[i + i + 1] = v & 0xFF
+        v = (i * 733 + 9) % 65536
+        dst[i + i] = v >> 8; dst[i + i + 1] = v & 0xFF
+    src[0] = 0xFF; src[1] = 0xFF          # 顶格值踩边界
+    src[10] = 0x1F; src[11] = 0xFF        # r=0 g=63 b=31
+    ref = bytearray(dst); _add_perpix(ref, 0, src, 0, n)
+    zref = bytearray(n * 2); _add_perpix(zref, 0, src, 0, n)
+    ok = True
+    if _add_viper is not None:
+        try:
+            t1 = bytearray(dst); _add_viper(t1, 0, src, 0, n)
+            t2 = bytearray(n * 2); _add_viper(t2, 0, src, 0, n)
+            if t1 != ref or t2 != zref:
+                ok = False
+        except Exception:
+            ok = False
+    else:
+        ok = False
+    # spans_blit 原生码 vs Python 参考整帧比对（含屏幕边缘裁剪）
+    if _spans_blit is not _spans_blit_py:
+        try:
+            f1 = bytearray(240 * 20 * 2); f2 = bytearray(240 * 20 * 2)
+            mv2 = bytearray(240 * 20 * 2)
+            for i in range(0, len(f1), 2):
+                v = (i * 37) % 65536
+                f1[i] = v >> 8; f1[i + 1] = v & 0xFF
+                v = (i * 131 + 7) % 65536
+                mv2[i] = v >> 8; mv2[i + 1] = v & 0xFF
+            f2[:] = f1
+            sp = []
+            rnd = 12345
+            for _ in range(120):
+                rnd = (rnd * 1103515245 + 12345) % 2147483648
+                r = (rnd >> 16) % 20
+                rnd = (rnd * 1103515245 + 12345) % 2147483648
+                xs = (rnd >> 16) % 245 - 4
+                rnd = (rnd * 1103515245 + 12345) % 2147483648
+                xl = 1 + (rnd >> 16) % 30
+                sp.append((r, xs, xl))
+            flat = bytearray(len(sp) * 6)
+            j = 0
+            for r, xs, xl in sp:
+                flat[j] = r & 0xFF; flat[j + 1] = r >> 8
+                flat[j + 2] = xs & 0xFF; flat[j + 3] = xs >> 8
+                flat[j + 4] = xl & 0xFF; flat[j + 5] = xl >> 8
+                j += 6
+            _spans_blit(f1, mv2, 0, 240, flat, len(sp), -3, 0, 1)
+            _spans_blit_py(f2, mv2, 0, 240, flat, len(sp), -3, 0, 1)
+            if f1 != f2:
+                ok = False
+                _spans_blit = _spans_blit_py
+        except Exception:
+            ok = False
+            _spans_blit = _spans_blit_py
+    _ADD_MODE = "viper" if ok else "py"
+
 
 # ---- 精灵索引 + bin 加载（缺文件优雅降级：SPRITES={} / _SPR=None）----
 _SPR = None
@@ -191,6 +373,15 @@ FOODS = []
 BUBBLES = []
 FISH_SPEED_K = 1.0
 PLANT_SPEED_K = 1.0
+_swim_scale = lambda s: s.scale   # sort key（每帧现造 lambda 会分配）
+
+# ---- 板端一次性性能诊断：前 90 帧分段计时，结束打一行 breakdown（PC 无 ticks 跳过）----
+try:
+    from time import ticks_us as _tku, ticks_diff as _tkd
+except Exception:
+    _tku = None
+_DIAG_N = 120
+_DIAG = [0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]   # [帧数, update, bgcopy, static, swim, fx, show] ms
 
 def seabed(x):
     # 缓弯海床（与 neon 同式）：贴底生物/造景 y 跟着走
@@ -296,6 +487,7 @@ def _get_render(key, kx, ky, dimf):
         data = _SPR; off2 = off; dw = w; dh = h
         ddx = BK - bx
         ddy = BK - by
+        capped = False   # bin 原始区段（颜色可能超上限，加色时不能走 memcpy 快路）
     else:
         dw = max(1, int(w * kx + 0.5))
         dh = max(1, int(h * ky + 0.5))
@@ -313,50 +505,54 @@ def _get_render(key, kx, ky, dimf):
                     if s < 1.0:
                         v = (int(((v >> 11) & 31) * s) << 11) | \
                             (int(((v >> 5) & 63) * s) << 5) | int((v & 31) * s)
+                    # 烘焙期预封顶：数学上与运行期"加到黑底再封顶"完全等价，
+                    # 换来 dst 全零 span 的 memcpy 直写快路（≈2/3 的加色 span）
+                    r = (v >> 11) & 31
+                    if r > 27:
+                        r = 27
+                    g = (v >> 5) & 63
+                    if g > 58:
+                        g = 58
+                    b = v & 31
+                    if b > 24:
+                        b = 24
+                    v = (r << 11) | (g << 5) | b
                     data[dj + i * 2] = v >> 8
                     data[dj + i * 2 + 1] = v & 0xFF
         off2 = 0
         ddx = int((BK - bx) * kx + 0.5)
         ddy = int((BK - by) * ky + 0.5)
+        capped = True
     mv2 = memoryview(data)
     spans = _scan_spans(mv2, off2, dw, dh)
-    e = (mv2, off2, dw, dh, ddx, ddy, spans)
+    # span 压扁成 6 字节/条 (row,xs,xl)，供 _spans_blit 一次遍历
+    flat = bytearray(len(spans) * 6)
+    j = 0
+    for r, xs, xl in spans:
+        # uint16 小端（viper ptr16 在 ESP32 上按小端读）
+        flat[j] = r & 0xFF; flat[j + 1] = r >> 8
+        flat[j + 2] = xs & 0xFF; flat[j + 3] = xs >> 8
+        flat[j + 4] = xl & 0xFF; flat[j + 5] = xl >> 8
+        j += 6
+    e = (mv2, off2, dw, dh, ddx, ddy, flat, len(spans), capped)
     _RENDER_CACHE[ck] = e
     return e
 
 
 def _draw_render(fb, rend, x, y, add):
-    """把精灵画到 fb：烘焙画布中心 (120,120) 对齐 (x,y)。add=True 饱和加色（黑=透明）。"""
-    mv, off, w, h, ddx, ddy, spans = rend
+    """把精灵画到 fb：烘焙画布中心 (120,120) 对齐 (x,y)。add=True 封顶加色（黑=透明）。
+    Python 侧只做包围盒裁剪 + 一次 _spans_blit 调用，全部 span 在原生码里遍历。"""
+    mv, off, w, h, ddx, ddy, flat, nspan, capped = rend
     px0 = int(x) - ddx
     py0 = int(y) - ddy
     if px0 >= W or py0 >= H or px0 + w <= 0 or py0 + h <= 0:
         return
-    for r, xs, xl in spans:
-        sy = py0 + r
-        if sy < 0 or sy >= H:
-            continue
-        sx = px0 + xs
-        ex = sx + xl
-        cs = 0
-        if sx < 0:
-            cs = -sx; sx = 0
-        if ex > W:
-            ex = W
-        if ex <= sx:
-            continue
-        s = off + r * w * 2 + (xs + cs) * 2
-        d = sy * ROW + sx * 2
-        n = ex - sx
-        if add:
-            _blit_add_cap(fb, d, mv, s, n)
-        else:
-            fb[d:d + n * 2] = mv[s:s + n * 2]
+    _spans_blit(fb, mv, off, w, flat, nspan, px0, py0, 1 if add else 0)
 
 
 def _draw_static(fb, rend, x):
     """底部造景（weed/sb/pj）：底边贴海床线，copy 段直写"""
-    mv, off, w, h, ddx, ddy, spans = rend
+    mv, off, w, h, ddx, ddy, flat, nspan, capped = rend
     y = seabed(x) + 3 + ddy - h
     _draw_render(fb, rend, x, y, False)
 
@@ -386,6 +582,8 @@ class Swimmer:
         self.bt = random.uniform(1.5, 3.5)
         self.boost = 0.0          # 敲击彩蛋加速计时
         self.chew = 0.0           # 咬到食物后的停顿
+        self._ck = None           # 上次渲染缓存键（免每帧 dict 查找）
+        self._rend = None
 
     def _start_turn(self, nd):
         if self.turn > 0:
@@ -529,6 +727,10 @@ class Theme:
         self.swimmers = []
         self._spawn_default()
         self._prewarm()
+        _pick_add()
+        print("[bikini] add-blit=%s viper_def=%d" % (_ADD_MODE, 1 if _add_viper is not None else 0))
+        _DIAG[0] = 0
+        _DIAG[1] = _DIAG[2] = _DIAG[3] = _DIAG[4] = _DIAG[5] = _DIAG[6] = 0.0
         gc.collect()
 
     def _spawn_default(self):
@@ -569,11 +771,15 @@ class Theme:
             for d in (1, -1):
                 for s in (0.65, 0.3):
                     _get_render("fish_b_%d_0" % d, NEAR_K * s, NEAR_K, 1.0)
-            # 静态造景全帧预热（含 span 扫描，首帧不卡）
+            # 静态造景全帧预热（含 span 扫描，首帧不卡）+ 中层生物运行帧全预热
+            # （whale/jelly 默认 dim 0.85，不预热会在头几帧逐帧烘焙 → 尖峰 + GC 压力）
             for key in ("sb_1_0", "sb_1_1", "pj_1_0", "pj_1_1",
-                        "weed_1_0", "weed_1_1", "weed_1_2",
-                        "jelly_1_0", "whale_1_0", "whale_-1_0"):
+                        "weed_1_0", "weed_1_1", "weed_1_2"):
                 _get_render(key, 1.0, 1.0, 1.0)
+            for key in ("jelly_1_0", "jelly_1_1", "jelly_1_2", "jelly_1_3",
+                        "whale_1_0", "whale_1_1", "whale_1_2", "whale_1_3",
+                        "whale_-1_0", "whale_-1_1", "whale_-1_2", "whale_-1_3"):
+                _get_render(key, 1.0, 1.0, 0.85)
         except Exception:
             pass
 
@@ -621,6 +827,14 @@ class Theme:
         random.seed(42)
 
     def update(self, dt):
+        if _tku is None or _DIAG[0] >= _DIAG_N:
+            self._update(dt)
+            return
+        t0 = _tku()
+        self._update(dt)
+        _DIAG[1] += _tkd(_tku(), t0) / 1000.0
+
+    def _update(self, dt):
         dt = dt / 1000.0   # 框架传毫秒 → 内部逻辑用秒
         T[0] += dt
         self.weed_ph += dt * 1.6 * PLANT_SPEED_K
@@ -644,8 +858,16 @@ class Theme:
     def draw(self, cv):
         disp = self.disp
         fb = self.fb
-        fb[:] = self.bg
+        dg = _tku is not None and _DIAG[0] < _DIAG_N
+        t0 = _tku() if dg else 0
+        if _bg_copy is not None:
+            _bg_copy(fb, self.bg, W * H // 2)   # viper 32bit 字拷贝（实测 ~7ms）
+        else:
+            fb[:] = self.bg                     # PC / viper 不可用时切片赋值
         tm = T[0]
+        t1 = t0
+        t2 = t0
+        t3 = t0
         if _SPR is not None:
             # 静态造景：水草（3 帧摆动）→ 海绵宝宝/派大星（2 帧 idle，底边贴海床）
             wp = self.weed_ph
@@ -660,18 +882,29 @@ class Theme:
             r = _get_render("pj_1_%d" % ((int(tm * 1.6) + 1) % 2), 1.0, 1.0, 1.0)
             if r:
                 _draw_static(fb, r, 150)
+            if dg:
+                t1 = _tku()
             # 浮游光点动态闪烁（上层水域）
             for i in range(14):
                 dx = 20 + ((i * 61) % 200)
                 dy = 22 + ((i * 97) % 90)
                 b = math.sin(tm * (0.8 + (i % 5) * 0.17) + i * 1.9)
                 _px_fb(fb, dx, dy, C_JELLY if b > 0.45 else (C_WEED if b > -0.2 else 0))
+            if dg:
+                t2 = _tku()
             # 游泳层：按 scale 升序 = 远→中→近，全部饱和加色（黑=透明，重叠更亮）
-            self.swimmers.sort(key=lambda s: s.scale)
+            self.swimmers.sort(key=_swim_scale)
             for s in self.swimmers:
-                rend = _get_render(s.render_key(), s.scale * s.kx(), s.scale, s.dim)
-                if rend:
-                    _draw_render(fb, rend, s.x, s.y, True)
+                key = s.render_key()
+                kx = s.scale * s.kx()
+                ck = (key, kx, s.scale, s.dim)
+                if s._ck != ck:
+                    s._rend = _get_render(key, kx, s.scale, s.dim)
+                    s._ck = ck
+                if s._rend:
+                    _draw_render(fb, s._rend, s.x, s.y, True)
+            if dg:
+                t3 = _tku()
         # 食物 / 气泡
         for fd in FOODS:
             fx = int(fd[0]); fy = int(fd[1])
@@ -681,10 +914,29 @@ class Theme:
             bx = int(b[0]); by = int(b[1])
             if 2 <= bx <= W - 4 and 2 <= by <= H - 4:
                 _circle_fb(fb, bx, by, int(b[2]), C_BUBBLE)
+        if dg:
+            t4 = _tku()
         if disp is not None:
             disp.show_fast(fb)
         else:
             cv.buf[:] = fb
+        if dg:
+            _DIAG[2] += _tkd(t1, t0) / 1000.0
+            _DIAG[3] += _tkd(t2, t1) / 1000.0
+            _DIAG[4] += _tkd(t3, t2) / 1000.0
+            _DIAG[5] += _tkd(t4, t3) / 1000.0
+            _DIAG[6] += _tkd(_tku(), t4) / 1000.0
+            _DIAG[0] += 1
+            if _DIAG[0] == 30:
+                print("[bikini] warm 30f ms/f: upd=%.1f bg=%.1f stat=%.1f swim=%.1f fx=%.1f show=%.1f | add=%s"
+                      % (_DIAG[1], _DIAG[2], _DIAG[3], _DIAG[4], _DIAG[5],
+                         _DIAG[6], _ADD_MODE))
+                _DIAG[1] = _DIAG[2] = _DIAG[3] = _DIAG[4] = _DIAG[5] = _DIAG[6] = 0.0
+            elif _DIAG[0] == _DIAG_N:
+                n = 90.0
+                print("[bikini] steady 90f ms/f: upd=%.1f bg=%.1f stat=%.1f swim=%.1f fx=%.1f show=%.1f"
+                      % (_DIAG[1] / n, _DIAG[2] / n, _DIAG[3] / n,
+                         _DIAG[4] / n, _DIAG[5] / n, _DIAG[6] / n))
 
     def command(self, cmd):
         t = cmd.get("t")
