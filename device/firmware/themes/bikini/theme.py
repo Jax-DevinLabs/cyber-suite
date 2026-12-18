@@ -397,6 +397,9 @@ AI_PREFIX = {"manta": "ai_whale", "jelly": "ai_jelly", "puffer": "ai_puffer", "f
 AI_KINDS = ("manta", "jelly", "puffer", "fish")
 # AI 帧里需要朝向镜像的种类：dirn<0 时用 <镜像前缀>_<fi>（小鱼反向 = 左右翻转帧）
 AI_MIRROR = {"fish": "ai_fishm"}
+# AI 帧里游向变化时做"渲染期水平镜像"的种类（素材单方向 3D 翻滚，翻转 = 反向翻滚，
+# 不需要镜像 bin 数据）：鲸鲨游向反过来时整条鱼+翻滚方向一起镜像（老板反馈）
+AI_FLIP = ("manta",)
 
 T = [0.0]
 FOODS = []        # [x, y, eaten, claim_idx]
@@ -485,12 +488,14 @@ def _scan_spans(src, off, w, h, gap=4):
 
 _RENDER_CACHE = {}
 
-def _get_render(key, kx, ky, dimf):
+def _get_render(key, kx, ky, dimf, flip=False):
     """取可绘制精灵 (mv, off, w, h, ddx, ddy, spans)；缺 key/bin 返回 None（优雅降级）。
     kx/ky=1 且不调暗时直接引用 bin 区段（零拷贝）；否则烘焙缩放/调暗副本并缓存。
+    flip=True 水平镜像（游向反过来时整条鱼/翻滚方向镜像，老板 2026.12.18 反馈大鱼
+    只会朝一个方向转）；走烘焙副本路径，bin 不需要镜像数据。
     ddx/ddy = 烘焙画布中心(120,120)到包围盒左上角的有符号偏移（缩放后按 k 缩放），
     屏幕定位: px0 = x - ddx ; py0 = y - ddy。"""
-    ck = (key, round(kx, 2), round(ky, 2), round(dimf, 2))
+    ck = (key, round(kx, 2), round(ky, 2), round(dimf, 2), flip)
     e = _RENDER_CACHE.get(ck)
     if e is not None:
         return e
@@ -498,7 +503,7 @@ def _get_render(key, kx, ky, dimf):
     if info is None or _SPR is None:
         return None
     w, h, off, bx, by = info
-    if kx == 1.0 and ky == 1.0 and dimf >= 1.0:
+    if kx == 1.0 and ky == 1.0 and dimf >= 1.0 and not flip:
         # ---- 32-bit 安全修复 ----
         # 板端 viper 的 span blit 里源地址是 `off + (r*w+xs+cs)*2`。当 _SPR 是一整块
         # 1.5MB bin、off 高达 1,529,252 时，这条 32 位表达式在真机原生码上被按低 16 位
@@ -523,7 +528,8 @@ def _get_render(key, kx, ky, dimf):
             sr = off + int(j / ky) * w * 2
             dj = j * dw * 2
             for i in range(dw):
-                si = sr + int(i / kx) * 2
+                # flip：目标列 i ← 源列 (dw-1-i)/kx（水平镜像）
+                si = sr + (int((dw - 1 - i) / kx) if flip else int(i / kx)) * 2
                 vh = mv[si]; vl = mv[si + 1]
                 if vh or vl:
                     v = (vh << 8) | vl
@@ -545,7 +551,11 @@ def _get_render(key, kx, ky, dimf):
                     data[dj + i * 2] = v >> 8
                     data[dj + i * 2 + 1] = v & 0xFF
         off2 = 0
-        ddx = int((BK - bx) * kx + 0.5)
+        if flip:
+            # 镜像后 bbox 在画布里占 [BK*2 - bx - w, BK*2 - bx)，左上角随之翻转
+            ddx = int((bx + w - BK) * kx + 0.5)
+        else:
+            ddx = int((BK - bx) * kx + 0.5)
         ddy = int((BK - by) * ky + 0.5)
         capped = True
     mv2 = memoryview(data)
@@ -827,7 +837,10 @@ class Theme:
         # 2.4MB bin + 几百个缓存对象 ≈ 125ms/次 → 表现为整缸 6fps 的持续性卡顿
         # （探针实测：gc.disable 后 upd 131ms -> 4ms）。gc.collect() 后抬高阈值：
         # 攒够 2MB 分配量才再触发一次（约 3-4 分钟一次，代价比每帧卡 125ms 低两个数量级）。
-        gc.threshold(2000000)
+        try:
+            gc.threshold(2000000)   # MicroPython 专属；PC 模拟器 gc 无此接口
+        except AttributeError:
+            pass
 
     def teardown(self):
         FOODS.clear()
@@ -951,10 +964,12 @@ class Theme:
             # 静态造景（含 span 扫描，首帧不卡）
             for key in ("weed_1_0", "weed_1_1", "weed_1_2"):
                 _get_render(key, 1.0, 1.0, 1.0)
-            # AI 序列帧全量预热：鲸鲨 s=0.5、河豚 s=0.6、水母 s=0.55（scaled 分支
-            # 烘焙），小鱼 s=0.7 正/镜像两套；48 帧版 = 步进减半
+            # AI 序列帧全量预热：鲸鲨 s=0.5 正/镜像两向（游向变化时反向翻滚）、
+            # 河豚 s=0.6、水母 s=0.55（scaled 分支烘焙），小鱼 s=0.7 正/镜像两套；
+            # 48 帧版 = 步进减半
             for ph in range(48):
-                _get_render("ai_whale_%d" % ph, 0.5, 0.5, 1.0)
+                _get_render("ai_whale_%d" % ph, 0.5, 0.5, 1.0, False)
+                _get_render("ai_whale_%d" % ph, 0.5, 0.5, 1.0, True)
                 _get_render("ai_puffer_%d" % ph, 0.6, 0.6, 1.0)
                 _get_render("ai_jelly_%d" % ph, 0.55, 0.55, 1.0)
                 _get_render("ai_fish_%d" % ph, 0.7, 0.7, 1.0)
@@ -1065,9 +1080,10 @@ class Theme:
             # 游泳层：饱和加色（黑=透明，重叠更亮但逐通道封顶 → 无纯白斑）
             for s in self.swimmers:
                 key = s.render_key()
-                ck = (key, round(s.s, 2), round(s.s, 2), 1.0)
+                fl = s.kind in AI_FLIP and s.dirn < 0
+                ck = (key, round(s.s, 2), round(s.s, 2), 1.0, fl)
                 if s._ck != ck:
-                    s._rend = _get_render(key, s.s, s.s, 1.0)
+                    s._rend = _get_render(key, s.s, s.s, 1.0, fl)
                     s._ck = ck
                 if s._rend:
                     ix = int(s.x + 0.5)
