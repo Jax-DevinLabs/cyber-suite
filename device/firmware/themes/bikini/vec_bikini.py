@@ -152,66 +152,99 @@ def _render(buf, bw, segs, core, glow, dark, dots=()):
 
 
 # ============================================================
-# 1. 海绵宝宝  宽≈42 高≈60
+# 1. 海绵宝宝  宽≈42 高≈60（实心发光体：亮黄填充 + 高光 + 亮边）
 # ============================================================
 def draw_spongebob(buf, bw, ox, oy, s, phase, dirn=1, c=None):
     core = c if c is not None else C_SB
-    glow = _shade(core, _GLOW); dark = _shade(core, _DARK)
-    m = dirn
-    bob = math.sin(phase) * 1.0                     # idle 上下弹 ±1px
-    arm_sw = math.sin(phase + 0.4) * 2.0            # 手臂微摆
+    glow = _shade(core, _GLOW); dark = _rgb(12, 45, 80)
+    m = 1 if dirn > 0 else -1
+    sc = 1.0 + 0.035 * math.sin(phase)               # 呼吸缩放
+    bob = math.sin(phase) * 1.0
+    arm_sw = math.sin(phase + 0.4) * 2.0
 
     def tf(x, y):
-        return (ox + x * s * m, oy + (y + bob) * s)
+        return (ox + x * s * sc * m, oy + (y + bob) * s * sc)
+
+    def put(x, y, col):
+        x = int(x); y = int(y)
+        if 0 <= x < bw and 0 <= y < _H and x < 240:
+            j = (y * bw + x) << 1
+            buf[j] = col >> 8; buf[j + 1] = col & 0xFF
+
+    def fill_poly(pts, col):
+        ys = [p[1] for p in pts]
+        ya = max(0, int(math.floor(min(ys))))
+        yb = min(_H - 1, int(math.ceil(max(ys))))
+        if ya > yb: return
+        n = len(pts)
+        for y in range(ya, yb + 1):
+            xs = []
+            for i in range(n):
+                x0, y0 = pts[i]; x1, y1 = pts[(i + 1) % n]
+                if (y0 <= y < y1) or (y1 <= y < y0):
+                    xs.append(x0 + (y - y0) * (x1 - x0) / (y1 - y0))
+            if len(xs) < 2: continue
+            xs.sort()
+            for k in range(0, len(xs) - 1, 2):
+                xa = max(0, int(math.ceil(xs[k])))
+                xb = min(bw - 1, 239, int(math.floor(xs[k + 1])))
+                for x in range(xa, xb + 1): put(x, y, col)
 
     segs = []
-    # 波浪边方海绵体 (-18,-28)~(18,2)
+    # 波浪边方海绵体：实心亮黄 + 左上高光
     body = []; _wavy_rect(body, -18, -28, 18, 2, 1.6, 3, 10)
-    segs.append([tf(x, y) for x, y in body])
-    # 2~3 个小海绵孔圈（严禁密排线）
+    body = [tf(x, y) for x, y in body]
+    fill_poly(body, _rgb(255, 214, 58))
+    fill_poly([tf(-16, -25), tf(4, -27), tf(-1, -19), tf(-17, -17)],
+              _rgb(255, 240, 108))
+    segs.append(body)
+    # 海绵孔
     for hx, hy, hr in ((-13, -22, 2.0), (14, -21, 1.6), (-13, -3, 1.6)):
         h = []; _ellipse(h, hx, hy, hr, hr, 12); h.append(h[0])
         segs.append([tf(x, y) for x, y in h])
-    # 大圆眼 ×2（亮圈 + 暗瞳 + 睫毛）
+    # 眼睛：亮白青实心 + 暗瞳 + 睫毛
     dots = []
     for ex in (-7.0, 7.0):
         eye = []; _ellipse(eye, ex, -15, 6.2, 6.2, 18); eye.append(eye[0])
-        segs.append([tf(x, y) for x, y in eye])
-        dots.append((ox + (ex + 1.4) * s * m, oy + (-15 + bob) * s, 2.2, dark))
+        eye_s = [tf(x, y) for x, y in eye]
+        fill_poly(eye_s, _rgb(205, 250, 255))
+        segs.append(eye_s)
+        dots.append((ox + (ex + 1.4) * s * sc * m,
+                     oy + (-15 + bob) * s * sc, 2.2, dark))
         for k in (-1, 0, 1):
             ax = ex + k * 3.2
             ay = -15 - math.sqrt(max(0.0, 6.2 * 6.2 - (k * 3.2) ** 2)) + 0.4
             segs.append([tf(ax, ay), tf(ax + k * 0.9, ay - 2.6)])
-    # 小鼻子
+    # 鼻子 / 笑 / 两颗门牙
     nose = []; _quad(nose, (-1, -9), (3, -8.5), (1, -5.5), 5)
     segs.append([tf(x, y) for x, y in nose])
-    # 弯笑 + 两颗门牙
     smile = []; _quad(smile, (-11, -7), (0, 5), (11, -7), 14)
     segs.append([tf(x, y) for x, y in smile])
     for tx in (-2.6, 2.6):
         t = [(tx - 1.5, -3.6), (tx + 1.5, -3.6), (tx + 1.5, -0.6),
              (tx - 1.5, -0.6), (tx - 1.5, -3.6)]
-        segs.append([tf(x, y) for x, y in t])
-    # 领口（横线 + V 字）
+        t_s = [tf(x, y) for x, y in t]
+        fill_poly(t_s, _rgb(225, 252, 255)); segs.append(t_s)
+    # 领口 / 红领带
     segs.append([tf(-11, 2), tf(11, 2)])
     segs.append([tf(-7, 2), tf(0, 6)])
     segs.append([tf(7, 2), tf(0, 6)])
-    # 领带（菱形结 + 下垂尖角）
-    segs.append([tf(0, 6), tf(-2.3, 8.4), tf(0, 10.8), tf(2.3, 8.4), tf(0, 6)])
+    tie = [tf(0, 6), tf(-2.3, 8.4), tf(0, 10.8), tf(2.3, 8.4), tf(0, 6)]
+    fill_poly(tie, _rgb(235, 70, 55)); segs.append(tie)
     segs.append([tf(-1.5, 10), tf(0, 13), tf(1.5, 10)])
-    # 方短裤（腰带 + 2 短线）
-    segs.append([tf(-13, 13), tf(13, 13), tf(13, 19), tf(-13, 19), tf(-13, 13)])
+    # 方短裤：实心棕色
+    shorts = [tf(-13, 13), tf(13, 13), tf(13, 19), tf(-13, 19), tf(-13, 13)]
+    fill_poly(shorts, _rgb(145, 92, 45)); segs.append(shorts)
     segs.append([tf(-13, 14.5), tf(13, 14.5)])
     segs.append([tf(-6, 15), tf(-6, 19)])
     segs.append([tf(6, 15), tf(6, 19)])
-    # 两条细腿 + 鞋
+    # 腿 / 鞋 / 手臂
     for lx in (-7.0, 7.0):
         segs.append([tf(lx, 19), tf(lx, 27)])
-        shoe = []
-        _quad(shoe, (lx - 3.4, 29.5), (lx, 26.5), (lx + 3.4, 29.5), 6)
-        segs.append([tf(x, y) for x, y in shoe])
+        shoe = []; _quad(shoe, (lx - 3.4, 29.5), (lx, 26.5), (lx + 3.4, 29.5), 6)
+        s_s = [tf(x, y) for x, y in shoe]
+        fill_poly(s_s, _rgb(40, 48, 62)); segs.append(s_s)
         segs.append([tf(lx - 3.4, 29.5), tf(lx + 3.4, 29.5)])
-    # 两臂下垂 + 小手（随 phase 微摆）
     for side in (-1, 1):
         arm = []
         _quad(arm, (side * 18, -5), (side * 21, 3 + arm_sw * 0.4),
@@ -224,97 +257,201 @@ def draw_spongebob(buf, bw, ox, oy, s, phase, dirn=1, c=None):
 
 
 # ============================================================
-# 2. 派大星  宽≈42 高≈58
+# 2. 派大星  宽≈42 高≈58（实心发光体：粉色五角星 + 亮边 + 呼吸）
 # ============================================================
 def draw_patrick(buf, bw, ox, oy, s, phase, dirn=1, c=None):
     core = c if c is not None else C_PJ
-    glow = _shade(core, _GLOW); dark = _shade(core, _DARK)
-    m = dirn
-    sway = math.sin(phase) * 1.2                    # idle 轻晃
+    glow = _shade(core, _GLOW); dark = _rgb(35, 60, 95)
+    m = 1 if dirn > 0 else -1
+    sc = 1.0 + 0.03 * math.sin(phase)
+    sway = math.sin(phase) * 1.2
 
     def tf(x, y):
-        return (ox + (x + sway) * s * m, oy + y * s)
+        return (ox + (x + sway) * s * sc * m, oy + y * s * sc)
 
-    segs = []; dots = []
-    # 尖圆锥头
-    head = [(0, -28)]
-    _cubic(head, (0, -28), (-3, -21), (-9, -14), (-9, -7), 9)
-    head.append((9, -7))
-    _cubic(head, (9, -7), (9, -14), (3, -21), (0, -28), 9)
-    segs.append([tf(x, y) for x, y in head])
-    # 胖椭圆身
-    body = []; _ellipse(body, 0, -3, 16, 12, 24); body.append(body[0])
-    segs.append([tf(x, y) for x, y in body])
-    # 两臂垂摆（细锥轮廓 + 手）
-    for side in (-1, 1):
-        arm = []
-        _cubic(arm, (side * 14, -3), (side * 19, -1), (side * 21, 5),
-               (side * 19, 9), 8)
-        _cubic(arm, (side * 19, 9), (side * 17, 10), (side * 14, 4),
-               (side * 12, 1), 7)
-        segs.append([tf(x, y) for x, y in arm])
-    # 方短裤 ×2（腰带 + 2~3 朵小花圈）
-    for bx in (-7.0, 7.0):
-        segs.append([tf(bx - 6, 10), tf(bx + 6, 10), tf(bx + 6, 17),
-                     tf(bx - 6, 17), tf(bx - 6, 10)])
-        segs.append([tf(bx - 6, 11.5), tf(bx + 6, 11.5)])
-    for fx, fy in ((-9, 14), (-4, 14), (8, 14)):
+    def put(x, y, col):
+        x = int(x); y = int(y)
+        if 0 <= x < bw and 0 <= y < _H and x < 240:
+            j = (y * bw + x) << 1
+            buf[j] = col >> 8; buf[j + 1] = col & 0xFF
+
+    def fill_poly(pts, col):
+        ys = [p[1] for p in pts]
+        ya = max(0, int(math.floor(min(ys))))
+        yb = min(_H - 1, int(math.ceil(max(ys))))
+        if ya > yb: return
+        n = len(pts)
+        for y in range(ya, yb + 1):
+            xs = []
+            for i in range(n):
+                x0, y0 = pts[i]; x1, y1 = pts[(i + 1) % n]
+                if (y0 <= y < y1) or (y1 <= y < y0):
+                    xs.append(x0 + (y - y0) * (x1 - x0) / (y1 - y0))
+            if len(xs) < 2: continue
+            xs.sort()
+            for k in range(0, len(xs) - 1, 2):
+                xa = max(0, int(math.ceil(xs[k])))
+                xb = min(bw - 1, 239, int(math.floor(xs[k + 1])))
+                for x in range(xa, xb + 1): put(x, y, col)
+
+    # 拉长的五角星：顶尖 + 两侧手臂 + 两条腿
+    star_local = [(0, -27), (5, -11), (20, -5), (9, 2), (9, 26),
+                  (0, 11), (-9, 26), (-9, 2), (-20, -5), (-5, -11)]
+    star = [tf(x, y) for x, y in star_local]
+    fill_poly(star, _rgb(255, 105, 175))
+    fill_poly([tf(0, -24), tf(3, -12), tf(-2, -12)], _rgb(255, 165, 205))
+    segs = [star]
+    # 绿短裤（实心）+ 小花
+    shorts = [tf(-11, 8), tf(11, 8), tf(11, 17), tf(-11, 17), tf(-11, 8)]
+    fill_poly(shorts, _rgb(105, 225, 135)); segs.append(shorts)
+    segs.append([tf(-11, 9.5), tf(11, 9.5)])
+    dots = []
+    for fx, fy in ((-7, 13), (0, 13), (7, 13)):
         fl = []; _ellipse(fl, fx, fy, 2.0, 2.0, 10); fl.append(fl[0])
-        segs.append([tf(x, y) for x, y in fl])
-        dots.append((ox + (fx + sway) * s * m, oy + fy * s, 0.8, dark))
-    # 短腿 + 脚
-    for lx in (-7.0, 7.0):
-        segs.append([tf(lx, 17), tf(lx, 26)])
-        ft = []
-        _quad(ft, (lx - 3, 28), (lx, 25.5), (lx + 3, 28), 6)
-        segs.append([tf(x, y) for x, y in ft])
-    # 脸：两椭圆眼 + 眉 + 微笑
+        f_s = [tf(x, y) for x, y in fl]
+        fill_poly(f_s, _rgb(255, 235, 130)); segs.append(f_s)
+        dots.append((ox + (fx + sway) * s * sc * m, oy + fy * s * sc, 0.8, dark))
+    # 眼睛 + 眉 + 笑
     for ex in (-5.0, 5.0):
-        e = []; _ellipse(e, ex, -8, 3.0, 4.0, 14); e.append(e[0])
-        segs.append([tf(x, y) for x, y in e])
-        dots.append((ox + (ex + 0.8) * s * m, oy + (-8) * s, 1.5, dark))
-        br = []
-        _quad(br, (ex - 2.6, -14), (ex, -16), (ex + 2.6, -14), 6)
+        e = []; _ellipse(e, ex, -8, 3.2, 4.0, 14); e.append(e[0])
+        e_s = [tf(x, y) for x, y in e]
+        fill_poly(e_s, _rgb(230, 250, 255)); segs.append(e_s)
+        dots.append((ox + (ex + 0.8 + sway) * s * sc * m,
+                     oy + (-8) * s * sc, 1.5, dark))
+        br = []; _quad(br, (ex - 2.6, -14), (ex, -16), (ex + 2.6, -14), 6)
         segs.append([tf(x, y) for x, y in br])
-    sm = []; _quad(sm, (-7, 0), (0, 5), (7, 0), 12)
+    sm = []; _quad(sm, (-7, -1), (0, 4), (7, -1), 12)
     segs.append([tf(x, y) for x, y in sm])
     _render(buf, bw, segs, core, glow, dark, dots)
 
 
 # ============================================================
-# 3. 河豚  直径≈30
+# 3. 河豚  直径≈30（3D 球体滚动：明暗球面 + 随旋转变化的刺）
 # ============================================================
 def draw_puffer(buf, bw, ox, oy, s, phase, dirn=1, c=None):
     core = c if c is not None else C_SB
-    glow = _shade(core, _GLOW); dark = _shade(core, _DARK)
-    m = dirn
-    pulse = 1.0 + 0.06 * math.sin(phase)            # 轻微鼓胀
-    bob = math.sin(phase * 0.8) * 2.0                # 上下浮
+    dark = _rgb(118, 80, 22) if c is None else _shade(core, 0.42)
+    hi = _rgb(255, 245, 140) if c is None else _shade(core, 1.12)
+    m = 1 if dirn > 0 else -1
+    pulse = 1.0 + 0.055 * math.sin(phase)
+    bob = math.sin(phase * 0.8) * 1.8
+    R = 17.0 * pulse
+    ay = phase                                     # 自转一整圈
+    ax = 0.38 * math.sin(phase * 0.8)               # 倾斜摆动
+    cy, sy = math.cos(ay), math.sin(ay)
+    cx, sx = math.cos(ax), math.sin(ax)
 
-    def tf(x, y):
-        return (ox + x * pulse * s * m, oy + y * pulse * s + bob * s)
+    def put(x, y, col):
+        x = int(x); y = int(y)
+        if 0 <= x < bw and 0 <= y < _H and x < 240:
+            j = (y * bw + x) << 1
+            buf[j] = col >> 8; buf[j + 1] = col & 0xFF
 
-    segs = []; dots = []
-    body = []; _ellipse(body, 0, 0, 10, 10, 26); body.append(body[0])
-    segs.append([tf(x, y) for x, y in body])
-    # 周圈 12 个小尖刺
-    for k in range(12):
-        a = k * _TAU / 12
-        sp = []
-        for da, rr in ((-0.13, 9.5), (0.0, 13.5), (0.13, 9.5)):
-            sp.append((rr * math.cos(a + da), rr * math.sin(a + da)))
-        segs.append([tf(x, y) for x, y in sp])
-    # 两侧小鳍
-    for side in (-1, 1):
-        segs.append([tf(side * 9.5, 0), tf(side * 13.5, 2.5), tf(side * 9.5, 4)])
-    # 两眼 + 小嘴
-    for ex in (-4.0, 4.0):
-        e = []; _ellipse(e, ex, -2.5, 1.9, 1.9, 10); e.append(e[0])
-        segs.append([tf(x, y) for x, y in e])
-        dots.append((tf(ex + 0.6, -2.5)[0], tf(ex + 0.6, -2.5)[1], 0.9, dark))
-    mo = []; _ellipse(mo, 0, 3.5, 1.7, 1.7, 10); mo.append(mo[0])
-    segs.append([tf(x, y) for x, y in mo])
-    _render(buf, bw, segs, core, glow, dark, dots)
+    def rot(p):
+        x, y, z = p
+        x, z = x * cy + z * sy, -x * sy + z * cy
+        y, z = y * cx - z * sx, y * sx + z * cx
+        return x, y, z
+
+    def proj(p):
+        x, y, z = rot(p)
+        f = 92.0 / (132.0 + z)
+        return (ox + x * f * s * m, oy + y * f * s + bob * s, z)
+
+    def mix(a, b, t):
+        if t < 0.0: t = 0.0
+        elif t > 1.0: t = 1.0
+        ar = (a >> 11) & 31; ag = (a >> 5) & 63; ab = a & 31
+        br = (b >> 11) & 31; bg = (b >> 5) & 63; bb = b & 31
+        return ((int(ar + (br - ar) * t) << 11) |
+                (int(ag + (bg - ag) * t) << 5) |
+                int(ab + (bb - ab) * t))
+
+    def disc(px, py, r, col):
+        r = float(r); ri = int(r + 0.999)
+        for yy in range(-ri, ri + 1):
+            if abs(yy) > r: continue
+            span = int(math.sqrt(max(0.0, r * r - yy * yy)))
+            for xx in range(-span, span + 1): put(int(px) + xx, int(py) + yy, col)
+
+    def fill_poly(pts, col):
+        ys = [p[1] for p in pts]
+        ya = max(0, int(math.floor(min(ys))))
+        yb = min(_H - 1, int(math.ceil(max(ys))))
+        if ya > yb: return
+        n = len(pts)
+        for y in range(ya, yb + 1):
+            xs = []
+            for i in range(n):
+                x0, y0 = pts[i]; x1, y1 = pts[(i + 1) % n]
+                if (y0 <= y < y1) or (y1 <= y < y0):
+                    xs.append(x0 + (y - y0) * (x1 - x0) / (y1 - y0))
+            if len(xs) < 2: continue
+            xs.sort()
+            for k in range(0, len(xs) - 1, 2):
+                xa = max(0, int(math.ceil(xs[k])))
+                xb = min(bw - 1, 239, int(math.floor(xs[k + 1])))
+                for x in range(xa, xb + 1): put(x, y, col)
+
+    L = (0.38, -0.55, -0.74)
+    ln = math.sqrt(sum(v * v for v in L)); L = tuple(v / ln for v in L)
+
+    # 球面网格：纬度 6 带 × 经度 12，按深度排序绘制，暗底亮面
+    NL, NW = 6, 12
+    mesh = []
+    for i in range(NL + 1):
+        phi = math.pi * i / NL
+        row = []
+        for j in range(NW):
+            th = _TAU * j / NW
+            n = (math.sin(phi) * math.cos(th), math.sin(phi) * math.sin(th),
+                 math.cos(phi))
+            p = proj(tuple(R * v for v in n))
+            nr = rot(n)
+            d = nr[0] * L[0] + nr[1] * L[1] + nr[2] * L[2]
+            row.append((p, nr, mix(dark, core, 0.28 + 0.72 * max(0.0, d))))
+        mesh.append(row)
+    quads = []
+    for i in range(NL):
+        for j in range(NW):
+            j2 = (j + 1) % NW
+            a = mesh[i][j]; b = mesh[i][j2]
+            c = mesh[i + 1][j2]; d = mesh[i + 1][j]
+            quads.append(((a[0][2] + b[0][2] + c[0][2] + d[0][2]) * 0.25,
+                          [(a[0][0], a[0][1]), (b[0][0], b[0][1]),
+                           (c[0][0], c[0][1]), (d[0][0], d[0][1])],
+                          a[2]))
+    quads.sort(key=lambda q: -q[0])
+    for dep, pts, col in quads: fill_poly(pts, col)
+
+    # 刺：球面均布方向随球一起转，近侧才画（背面刺不穿帮）
+    for k in range(18):
+        z = 1.0 - 2.0 * (k + 0.5) / 18.0
+        rr = math.sqrt(max(0.0, 1.0 - z * z))
+        a = k * 2.399963229728653
+        n = (rr * math.cos(a), rr * math.sin(a), z)
+        nr = rot(n)
+        if nr[2] > 0.25: continue
+        base = proj(tuple(R * 0.94 * v for v in n))
+        tip = proj(tuple(R * 1.34 * v for v in n))
+        dx = tip[0] - base[0]; dy = tip[1] - base[1]
+        ll = math.hypot(dx, dy)
+        if ll < 0.01: continue
+        px, py = -dy / ll * 1.1, dx / ll * 1.1
+        tri = [(base[0] + px, base[1] + py), (tip[0], tip[1]),
+               (base[0] - px, base[1] - py)]
+        fill_poly(tri, hi)
+    # 眼睛随球转动：转到背面就自然消失
+    for ex in (-0.38, 0.38):
+        n0 = (ex, -0.10, math.sqrt(max(0.05, 1.0 - ex * ex - 0.01)))
+        nr = rot(n0)
+        if nr[2] < -0.05:
+            e = proj(tuple(R * 1.01 * v for v in n0))
+            disc(e[0], e[1], 2.0, _rgb(235, 252, 255))
+            disc(e[0], e[1], 0.9, _rgb(20, 45, 75))
+    mo = proj((0.0, -0.42 * R, 0.91 * R))
+    if rot((0.0, -0.42, 0.91))[2] < -0.05:
+        disc(mo[0], mo[1], 1.5, _rgb(210, 110, 50))
 
 
 # ============================================================
@@ -356,52 +493,199 @@ def draw_jelly(buf, bw, ox, oy, s, phase, dirn=1, c=None):
 
 
 # ============================================================
-# 5. 蝠鲼  宽≈92 高≈48（顶视滑翔魔鬼鱼：双翼沿 ±x 展宽，头在 -y 前，尾 +y）
+# 4. 立体鲸鲨翻滚  宽≈92 高≈48（3D 管状骨架 + 绕长轴滚转 + 俯冲）
 # ============================================================
 def draw_manta(buf, bw, ox, oy, s, phase, dirn=1, c=None):
     core = c if c is not None else C_MA
-    glow = _shade(core, _GLOW); dark = _shade(core, _DARK)
+    bright = core
+    dark = _rgb(16, 84, 112) if c is None else _shade(core, 0.38)
+    hi = _rgb(150, 250, 255) if c is None else _shade(core, 1.15)
     m = 1 if dirn > 0 else -1
-    wing_amp = 5.0; tail_amp = 3.5
 
-    def warp(x, y):
-        # 扇翼：沿翼展(|x|) 行波，翼尖(|x|=46)振幅最大，身体(|x|<9)钉死
-        ax = abs(x)
-        if ax > 9.0:
-            u = min(1.0, (ax - 9.0) / 37.0)
-            y += math.sin(phase - u * 2.5) * wing_amp * (u ** 1.4)
-        # 细尾行波：根(y=11)→尖(y=25) 振幅渐增+相位滞后
-        if y > 10.0:
-            t = min(1.0, (y - 10.0) / 14.0)
-            x += math.sin(phase * 1.1 + 1.0 - t * 3.0) * tail_amp * (t ** 1.4)
-        return x, y
+    # ---------- 光栅工具 ----------
+    def put(x, y, col):
+        x = int(x); y = int(y)
+        if 0 <= x < bw and 0 <= y < _H and x < 240:
+            j = (y * bw + x) << 1
+            buf[j] = col >> 8; buf[j + 1] = col & 0xFF
 
-    def tf(x, y):
-        x, y = warp(x, y)
-        return (ox + x * s * m, oy + y * s)
+    def mix(a, b, t):
+        if t < 0.0: t = 0.0
+        elif t > 1.0: t = 1.0
+        ar = (a >> 11) & 31; ag = (a >> 5) & 63; ab = a & 31
+        br = (b >> 11) & 31; bg = (b >> 5) & 63; bb = b & 31
+        return ((int(ar + (br - ar) * t) << 11) |
+                (int(ag + (bg - ag) * t) << 5) |
+                int(ab + (bb - ab) * t))
 
-    segs = []; dots = []
-    # 右半轮廓：前缘中央 → 头鳍 → 翼前缘 → 翼尖 → 凹后缘 → 尾根
-    right = [(0, -19)]
-    _cubic(right, (0, -19), (4, -19), (6, -24), (8, -19), 5)   # 右头鳍
-    right.append((11, -16))
-    _cubic(right, (11, -16), (27, -15), (39, -9), (46, -3), 12)  # 翼前缘
-    _cubic(right, (46, -3), (47, -1), (46, 1), (44, 1), 3)      # 翼尖圆角
-    _cubic(right, (44, 1), (31, 2), (18, 8), (11, 9), 11)        # 凹形后缘
-    right.append((3, 11)); right.append((0, 11))
-    # 闭合：右半 + 左半镜像逆序（尾根 → 前缘中央）
-    outline = list(right)
-    for x, y in reversed(right[1:-1]):
-        outline.append((-x, y))
-    outline.append(right[0])
-    segs.append([tf(x, y) for x, y in outline])
-    # 细尾（行波在 warp 中）
-    tail = [(0, 11 + 14 * i / 9) for i in range(10)]
-    segs.append([tf(x, y) for x, y in tail])
-    # 双眼（头两侧）
-    for ex in (-6, 6):
-        dots.append((tf(ex, -13)[0], tf(ex, -13)[1], 1.2, dark))
-    _render(buf, bw, segs, core, glow, dark, dots)
+    def disc(px, py, r, col):
+        r = float(r)
+        if r < 0.0: return
+        ri = int(r + 0.999)
+        for yy in range(-ri, ri + 1):
+            if abs(yy) > r: continue
+            span = int(math.sqrt(max(0.0, r * r - yy * yy)))
+            for xx in range(-span, span + 1):
+                put(int(px) + xx, int(py) + yy, col)
+
+    def thin_line(x0, y0, x1, y1, col, w=1):
+        steps = max(1, int(max(abs(x1 - x0), abs(y1 - y0))) + 1)
+        rr = w * 0.5
+        for k in range(steps + 1):
+            t = k / steps
+            disc(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, rr, col)
+
+    def poly_line(pts, col, w=1):
+        for i in range(len(pts) - 1):
+            thin_line(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], col, w)
+
+    def fill_poly(pts, col):
+        ys = [p[1] for p in pts]
+        ya = max(0, int(math.floor(min(ys))))
+        yb = min(_H - 1, int(math.ceil(max(ys))))
+        if ya > yb: return
+        n = len(pts)
+        for y in range(ya, yb + 1):
+            xs = []
+            for i in range(n):
+                x0, y0 = pts[i]; x1, y1 = pts[(i + 1) % n]
+                if (y0 <= y < y1) or (y1 <= y < y0):
+                    xs.append(x0 + (y - y0) * (x1 - x0) / (y1 - y0))
+            if len(xs) < 2: continue
+            xs.sort()
+            for k in range(0, len(xs) - 1, 2):
+                xa = max(0, int(math.ceil(xs[k])))
+                xb = min(bw - 1, 239, int(math.floor(xs[k + 1])))
+                if xa > xb: continue
+                for x in range(xa, xb + 1): put(x, y, col)
+
+    # ---------- 3D 变换：滚转 phase 一整圈 + 俯仰 sin + 轻微偏航 ----------
+    a = phase
+    pitch = 1.10 * math.sin(phase - 0.55)            # 大幅俯冲/平展
+    yaw = 0.22 * math.sin(phase * 2.0)
+    cyaw, syaw = math.cos(yaw), math.sin(yaw)
+    cay, say = math.cos(a), math.sin(a)
+    cp, sp = math.cos(pitch), math.sin(pitch)
+
+    def rot(p):
+        x, y, z = p
+        x, z = x * cyaw + z * syaw, -x * syaw + z * cyaw
+        x, y = x * cp - y * sp, x * sp + y * cp
+        y, z = y * cay - z * say, y * say + z * cay
+        return x, y, z
+
+    def proj(p):
+        x, y, z = rot(p)
+        f = 92.0 / (132.0 + z)
+        if f < 0.5: f = 0.5
+        return (ox + x * f * s * m * 1.34, oy + y * f * s, z, f)
+
+    L = (0.32, -0.52, -0.79)
+    ln = math.sqrt(sum(v * v for v in L)); L = tuple(v / ln for v in L)
+
+    def lit(n):
+        d = n[0] * L[0] + n[1] * L[1] + n[2] * L[2]
+        return mix(dark, bright, 0.18 + 0.82 * max(0.0, d))
+
+    # ---------- 管状骨架：头在 +x，S 弯，半径 8~9 的纺锤 ----------
+    N, K = 26, 10
+    spine = []
+    for i in range(N):
+        u = i / (N - 1)
+        x = 40.0 - 82.0 * u
+        y = math.sin(u * math.pi * 1.8) * 4.0
+        z = math.sin(u * math.pi) * 1.8
+        r = (10.0 * (0.56 + 0.44 * math.sin(math.pi * u)) *
+             (1.0 - 0.84 * u ** 3) + 0.8)
+        spine.append((x, y, z, r))
+
+    rings = []
+    for x, y, z, r in spine:
+        ring = []
+        for j in range(K):
+            th = _TAU * j / K
+            ny, nz = math.cos(th), math.sin(th)
+            ring.append((proj((x, y + r * ny, z + r * nz)), rot((0.0, ny, nz))))
+        rings.append(ring)
+
+    # 所有面片连同鳍一起按深度排序：远面先画，近面覆盖
+    shapes = []; fin_outlines = []
+    for i in range(N - 1):
+        for j in range(K):
+            j2 = (j + 1) % K
+            q = [rings[i][j][0], rings[i][j2][0],
+                 rings[i + 1][j2][0], rings[i + 1][j][0]]
+            dep = sum(v[2] for v in q) * 0.25
+            shapes.append((dep, [(v[0], v[1]) for v in q], lit(rings[i][j][1])))
+
+    def add_fin(verts, n):
+        p = [proj(v) for v in verts]
+        dep = sum(v[2] for v in p) / len(p)
+        pts = [(v[0], v[1]) for v in p]
+        shapes.append((dep, pts, lit(rot(n))))
+        fin_outlines.append(pts + [pts[0]])
+
+    # 背鳍 ×2、左右胸鳍、大尾鳍
+    add_fin([(18, 0, 8), (2, 0, 8), (6, 0, 27), (13, 0, 17)], (0.0, 0.0, 1.0))
+    add_fin([(2, 0, 7), (-11, 0, 7), (-5, 0, 16), (-2, 0, 10)], (0.0, 0.0, 1.0))
+    add_fin([(19, -6, 1), (-2, -31, -6), (9, -11, -2), (18, -5, -2)], (0.0, -1.0, 0.0))
+    add_fin([(19, 6, 1), (-2, 31, 6), (9, 11, 2), (18, 5, 2)], (0.0, 1.0, 0.0))
+    add_fin([(-40, 0, -1), (-55, 0, 22), (-47, 0, 5), (-52, 0, -16),
+             (-40, 0, -1)], (0.0, 0.0, 1.0))
+
+    shapes.sort(key=lambda q: -q[0])
+    for dep, pts, col in shapes: fill_poly(pts, col)
+    for pts in fin_outlines: poly_line(pts, bright, 1)
+
+    # 长尾飘带：随 phase 摆动，形成参考视频里的 S 形回环
+    tail_fil = []
+    for k in range(13):
+        t = k / 12
+        v = proj((-42.0 - 26.0 * t,
+                  math.sin(phase * 1.3 - t * 4.2) * 7.0 * t,
+                  math.cos(phase * 0.9 - t * 3.0) * 3.0 * t))
+        tail_fil.append((v[0], v[1]))
+    poly_line(tail_fil, _shade(bright, 0.45), 2)
+    poly_line(tail_fil, bright, 1)
+
+    # 侧影亮边 + 背部亮芯 + 腹部暗线：角度连续，帧间不跳
+    def ridge(theta, width, col):
+        pts = []
+        for x, y, z, r in spine:
+            ny, nz = math.cos(theta), math.sin(theta)
+            v = proj((x, y + r * ny, z + r * nz))
+            pts.append((v[0], v[1]))
+        poly_line(pts, col, width)
+
+    sil = -a
+    ridge(sil, 3, _shade(bright, 0.55))
+    ridge(sil, 1, bright)
+    ridge(sil + math.pi, 3, _shade(bright, 0.55))
+    ridge(sil + math.pi, 1, bright)
+    th_hi = math.atan2(L[2], L[1]) - a
+    ridge(th_hi, 1, hi)
+    ridge(th_hi + math.pi, 5, dark)
+
+    # 鲸鲨背部斑点：随滚转一起转到侧面/腹面
+    for i in range(3, N - 3, 2):
+        x, y, z, r = spine[i]
+        for off in (-0.34, 0.34):
+            ny = math.cos(th_hi + off); nz = math.sin(th_hi + off)
+            spot = proj((x, y + r * 0.72 * ny, z + r * 0.72 * nz))
+            if spot[2] < 6: disc(spot[0], spot[1], 0.9, dark)
+
+    # 眼 / 嘴
+    for sy in (-1, 1):
+        e = proj((30.0, 5.6 * sy, 4.5))
+        if e[2] < 14:
+            disc(e[0], e[1], 1.8, _rgb(190, 250, 255))
+            disc(e[0], e[1], 0.9, _rgb(12, 40, 70))
+    mouth = []
+    for k in range(9):
+        t = k / 8
+        v = proj((35.0 - 5.0 * t, -5.0 + 10.0 * t, -4.5))
+        mouth.append((v[0], v[1]))
+    poly_line(mouth, _shade(bright, 0.80), 1)
 
 
 # ============================================================

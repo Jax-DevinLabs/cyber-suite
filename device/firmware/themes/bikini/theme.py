@@ -1,25 +1,28 @@
 # -*- coding: utf-8 -*-
 # ============================================================
-#  比奇堡霓虹缸 bikini v2.1.0 —— 精灵 blit 架构 + v2 矢量场景布局
-#  （MicroPython / ESP32-S3；板端 ~42ms/帧）
+#  比奇堡霓虹缸 bikini v3.0.0 —— 精灵 blit 架构 + AI 3D 翻滚序列帧
+#  （MicroPython / ESP32-S3；板端 ~38ms/帧）
 #
 #  架构：v1 高性能精灵 blit 骨架（viper span blit / ptr32 底图拷贝 / 加色封顶 /
-#        setup 自检 / 缩放调暗烘焙缓存）+ v2 矢量版的场景站位、运动参数与互动。
-#        生物每帧只做「相位→帧号」选择 + 一次 span blit 调用，无逐像素实时绘制。
+#        setup 自检 / 缩放调暗烘焙缓存）+ AI 序列帧播放（每帧只做「相位→帧号」
+#        选择 + 一次 span blit 调用，无逐像素实时绘制）。
 #
-#  精灵 key 契约（baker 交付 bikini_sprites.bin + bikini_index.py）：
-#    sb_1_0/1, pj_1_0/1, puffer_1_0..3, jelly_1_0..3（水母无镜像）,
-#    manta_±1_0..7, fish_±1_0..3, weed_1_0..2
-#    phase→frame: index = int(phase / (2π) * N) % N
-#    N: sb/pj=2, puffer/jelly/fish=4, manta=8, weed=3
+#  精灵 key 契约（baker 交付 bikini_sprites.bin + bikini_index.py，111 key）：
+#    AI 序列（黑底透明，24 帧循环，素材已按 0.62/0.55/0.45 预缩放）：
+#      ai_whale_0..23   鲸鲨完整 360° 3D 翻滚（侧视→侧翻→俯冲→头朝下→翻转→回正）
+#      ai_jelly_0..23   两只紫色水母脉动
+#      ai_puffer_0..23  黄色河豚旋转
+#    静态/原有：sb_1_0/1, pj_1_0/1, fish_±1_0..3, weed_1_0..2
+#    phase→frame: index = int(phase / (2π) * N) % N；AI 组 N=24，fish=4。
+#    AI 帧朝向已烘进素材，不做水平镜像；用 bbox 中心对齐避免每帧跳位。
 #
-#  场景布局（对齐 doc/ref/bikini/vec_tank_sim.png）：
+#  场景布局（对齐 doc/ref/bikini/ai_seq_tank_sim.png）：
 #    底：海床线 y≈228；海绵宝宝 x=62 / 派大星 x=110 / 海草 x=185,218；
-#    上：蝠鲼 s0.95 y46~84 x84~196 缓滑翔镜像；河豚 s1.0 x104~152 y80~112；
-#    小鱼×3 分车道；水母×2 y131~156；气泡 8 颗常驻；暗星 + 黄青动态光点。
+#    上：AI 鲸鲨 y50~84 x84~196 缓巡游播放 3D 翻滚；河豚 y85~115 x104~152；
+#    小鱼×3 分车道；AI 水母×2 y130~165 缓慢漂浮；气泡 8 颗常驻；暗星 + 黄青动态光点。
 #
-#  互动：feed 8 颗食物认领追食；tap 全员加速 1.4s + 12 气泡爆发；
-#        add fish≤5 / jelly≤3 / manta≤2；reset 重建。
+#  互动：feed 8 颗食物认领追食（仅小鱼追，AI 生物不追）；tap 全员加速 1.4s
+#        + 12 气泡爆发；add fish≤5 / jelly≤3 / whale≤2；reset 重建。
 #
 #  性能设施（详见 _add_perpix / _spans_blit / _bg_copy 注释）：
 #    1) span 压成 6 字节/条扁平表，板端一条 viper 调遍所有 span；
@@ -169,10 +172,12 @@ try:
 
     @micropython.viper
     def _add_viper(dst, doff: int, src, soff: int, npix: int):
+        # 32-bit 安全：doff/soff 均为 viper int（ESP32 上 32 位有符号，机器字运算）。
+        # 调用方约定 src 已是「精灵独立缓冲」或 soff 为精灵内小偏移（<65535）。
         pd = ptr8(dst)
         ps = ptr8(src)
-        d = doff
-        o = soff
+        d = int(doff)
+        o = int(soff)
         i = 0
         while i < npix:
             j = i + i
@@ -196,9 +201,15 @@ try:
 
     @micropython.viper
     def _spans_blit(fb, mv, off: int, w: int, flat, nspan: int, px0: int, py0: int, add: int):
+        # 32-bit 安全契约：mv 必须是「单个精灵的独立缓冲」，off 为精灵内偏移。
+        # _get_render 已把 bin 大区段切成独立 bytearray、off 恒为 0，故下面
+        #   s = off + (r*w+xs+cs)*2
+        # 的最大值为 143*147*2≈42042，远小于 65535，不依赖 32 位整数不被截断的假设。
+        # 若把整块 1.5MB bin 连同 off>65535 直接传进来，真机原生码会按低 16 位截断 → 撕裂。
         pd = ptr8(fb)
         ps = ptr8(mv)
         pf = ptr16(flat)
+        off = int(off)
         i = 0
         while i < nspan:
             k = i + i + i
@@ -378,8 +389,13 @@ WEED_S = 1.0
 DIR_EPS = 1.2                     # |vx| 超过此值才更新朝向（迟滞，防抖）
 
 # 生物 → (帧数, 有无镜像)；frame = int(phase / TAU * N) % N
-FRAMES = {"manta": 8, "puffer": 4, "fish": 4, "jelly": 4}
-MIRROR = {"manta": True, "fish": True, "puffer": False, "jelly": False}
+# AI 序列帧朝向已烘进素材（鲸鲨翻滚是固定右朝向的 3D 动画），不做镜像，
+# 否则会破坏翻滚观感；只用巡游位置表现 motion。fish 仍是老镜像素材。
+FRAMES = {"manta": 24, "puffer": 24, "fish": 4, "jelly": 24}
+MIRROR = {"manta": False, "fish": True, "puffer": False, "jelly": False}
+# kind → AI 序列帧 key 前缀；不在表内则走老的 "<kind>_<dir>_<frame>" 契约
+AI_PREFIX = {"manta": "ai_whale", "jelly": "ai_jelly", "puffer": "ai_puffer"}
+AI_KINDS = ("manta", "jelly", "puffer")
 
 T = [0.0]
 FOODS = []        # [x, y, eaten, claim_idx]
@@ -482,7 +498,17 @@ def _get_render(key, kx, ky, dimf):
         return None
     w, h, off, bx, by = info
     if kx == 1.0 and ky == 1.0 and dimf >= 1.0:
-        data = _SPR; off2 = off; dw = w; dh = h
+        # ---- 32-bit 安全修复 ----
+        # 板端 viper 的 span blit 里源地址是 `off + (r*w+xs+cs)*2`。当 _SPR 是一整块
+        # 1.5MB bin、off 高达 1,529,252 时，这条 32 位表达式在真机原生码上被按低 16 位
+        # 截断（PC 走 Python 兜底不受影响），于是鲸鲨/派大星读到了别的精灵区段 → 横条撕裂。
+        # 旧 213KB bin 的 off 虽也 >65535 但恰好落在被截断后仍是有效区段的位置，未暴露。
+        # 根治：把本精灵区段切成独立 bytearray，令传入 viper 的 off2 恒为 0，
+        # 源地址只剩 (r*w+xs+cs)*2（单精灵最大 143*147*2≈42042 < 65535），彻底消除截断面。
+        # 该分支精灵数少（静态造景 + 72 帧 AI 中的鲸鲨/河豚），setup 预热一次性拷贝，开销可忽略。
+        data = bytearray(memoryview(_SPR)[off:off + w * h * 2])
+        off2 = 0
+        dw = w; dh = h
         ddx = BK - bx
         ddy = BK - by
         capped = False   # bin 原始区段（颜色可能超上限，加色时不能走 memcpy 快路）
@@ -548,6 +574,16 @@ def _draw_render(fb, rend, x, y, add):
     _spans_blit(fb, mv, off, w, flat, nspan, px0, py0, 1 if add else 0)
 
 
+def _draw_ai(fb, rend, x, y):
+    """AI 序列帧专用：把 bbox 中心对齐 (x,y) 后封顶加色。
+    AI 素材逐帧 bbox 不同（鲸鲨 frame23 中心 cx=88，frame1 cx=126.5），
+    若沿用画布中心锚点会每帧左右跳几十像素，翻滚观感被破坏。
+    这里用 ddx/ddy 反推：_draw_render 内部 px0=X-ddx，令 px0+w//2=x
+    → 传入 X = x + ddx - w//2。仍是 1 次 _spans_blit 调用，无逐像素开销。"""
+    mv, off, w, h, ddx, ddy, flat, nspan, capped = rend
+    _draw_render(fb, rend, x + ddx - (w >> 1), y + ddy - (h >> 1), False)
+
+
 def _draw_static(fb, rend, x, foot_y, add=False):
     """底部造景（weed/sb/pj）：blob 底边贴 foot_y（海床），copy 段直写"""
     mv, off, w, h, ddx, ddy, flat, nspan, capped = rend
@@ -560,7 +596,8 @@ class Critter:
     def __init__(self, kind, x, s, speed, xa, xb, ybase, amp, yw, ymin, ymax,
                  freq, ph0, idx, dir0=1, chase=True, rate=2.4,
                  chase_box=(22.0, W - 22.0, 40.0, 150.0)):
-        self.kind = kind          # manta / fish / puffer / jelly
+        self.kind = kind          # manta / fish / puffer / jelly（manta=AI 鲸鲨）
+        self.ai = kind in AI_KINDS  # AI 序列帧生物：bbox 中心对齐 + 不镜像
         self.x = float(x)
         self.y = float(ybase)
         self.s = s
@@ -718,10 +755,13 @@ class Critter:
             self.dirn = -1
 
     def render_key(self):
-        # phase → frame；水母/河豚为正面素材，恒用 dir=1 帧（运动照翻，画面不镜像）
+        # phase → frame；AI 序列帧朝向烘进素材，不做镜像
         n = FRAMES.get(self.kind, 4)
-        d = self.dirn if MIRROR.get(self.kind, False) else 1
         fi = int(self.ph / TAU * n) % n
+        pre = AI_PREFIX.get(self.kind)
+        if pre is not None:
+            return "%s_%d" % (pre, fi)
+        d = self.dirn if MIRROR.get(self.kind, False) else 1
         return "%s_%d_%d" % (self.kind, d, fi)
 
 
@@ -873,24 +913,27 @@ class Theme:
         return c
 
     def _spawn_default(self):
-        # 上层：青色蝠鲼（大，宽域缓滑翔，y≈46~84）
-        self._add("manta", 150.0, 0.95, 13.0, 84.0, 196.0, 62.0, 9.0, 0.33,
-                  46.0, 84.0, 2.0, 0.4, -1, True, 1.5)
-        # 中层：黄色河豚（居中区上下浮动巡游 x≈104~152, y≈80~112）
-        self._add("puffer", 128.0, 1.0, 8.5, 104.0, 152.0, 94.0, 8.0, 0.50,
-                  80.0, 112.0, 4.2, 1.1, 1, True, 2.6)
-        # 青色小鱼 ×3（中层/下层穿梭；各自车道错开）
+        # 上层：AI 鲸鲨 3D 翻滚（24 帧，x84~196 y50~84 缓巡游；不镜像/不追食）
+        # freq=1.0 → 6.28s 一轮完整翻滚，5s 抓帧间隔取到不同姿态
+        self._add("manta", 150.0, 1.0, 13.0, 84.0, 196.0, 68.0, 8.0, 0.33,
+                  50.0, 84.0, 1.0, 0.4, -1, False, 1.5)
+        # 中层：AI 河豚旋转（24 帧，x104~152 y85~115）
+        self._add("puffer", 128.0, 1.0, 8.5, 104.0, 152.0, 100.0, 8.0, 0.50,
+                  85.0, 115.0, 2.0, 1.1, 1, False, 2.6)
+        # 青色小鱼 ×3（中层/下层穿梭；各自车道错开；唯一保留 feed 追食的生物）
         self._add("fish", 60.0, 0.90, 22.0, 24.0, 170.0, 112.0, 5.0, 0.80,
                   104.0, 124.0, 7.5, 0.3, 1, True, 3.0)
         self._add("fish", 62.0, 0.85, 17.0, 20.0, 96.0, 130.0, 4.0, 0.70,
                   123.0, 136.0, 8.2, 2.4, -1, True, 3.0)
         self._add("fish", 186.0, 0.80, 19.0, 165.0, 212.0, 110.0, 4.0, 0.90,
                   103.0, 117.0, 7.0, 4.1, -1, True, 3.0)
-        # 中下层：紫色水母 ×2（缓慢漂浮，正面不镜像、不追食）
-        self._add("jelly", 112.0, 0.88, 4.5, 100.0, 132.0, 138.0, 6.0, 0.55,
-                  131.0, 145.0, 2.6, 0.0, 1, False, 1.2)
-        self._add("jelly", 164.0, 0.85, 3.8, 140.0, 188.0, 148.0, 7.0, 0.45,
-                  139.0, 156.0, 2.3, 1.7, -1, False, 1.2)
+        # 中下层：AI 紫色水母 ×2（24 帧脉动，y130~165 缓慢漂浮，不镜像/不追食）
+        # 素材原始实心紫色块 130×110 会盖住小鱼/河豚，按现有缓存机制缩到 0.55
+        # （≈70×60，接近矢量版观感），setup 已预热该变体。
+        self._add("jelly", 74.0, 0.55, 4.0, 56.0, 100.0, 142.0, 6.0, 0.55,
+                  132.0, 154.0, 2.0, 0.0, 1, False, 1.2)
+        self._add("jelly", 182.0, 0.55, 3.4, 152.0, 208.0, 158.0, 6.0, 0.45,
+                  146.0, 165.0, 1.8, 1.7, -1, False, 1.2)
 
     def _prewarm(self):
         # 预烘焙本缸全部缩放/调暗/镜像/相位变体（setup 一次性，绘制期零逐像素开销）
@@ -901,31 +944,18 @@ class Theme:
             for key in ("sb_1_0", "sb_1_1", "pj_1_0", "pj_1_1",
                         "weed_1_0", "weed_1_1", "weed_1_2"):
                 _get_render(key, 1.0, 1.0, 1.0)
-            # 默认生物：manta 0.95 ± / puffer 1.0 / fish 0.80,0.85,0.90 ± / jelly 0.85,0.88
-            for d in (1, -1):
-                for ph in range(8):
-                    _get_render("manta_%d_%d" % (d, ph), 0.95, 0.95, 1.0)
-            for ph in range(4):
-                _get_render("puffer_1_%d" % ph, 1.0, 1.0, 1.0)
-            for k in (0.80, 0.85, 0.90):
+            # AI 序列帧全部 72 帧（鲸鲨/河豚 s=1.0 直接引用 bin 区段，只做 span
+            # 扫描；水母 s=0.55 走烘焙缓存预缩，避免绘制期尖峰）
+            for ph in range(24):
+                _get_render("ai_whale_%d" % ph, 1.0, 1.0, 1.0)
+                _get_render("ai_puffer_%d" % ph, 1.0, 1.0, 1.0)
+                _get_render("ai_jelly_%d" % ph, 0.55, 0.55, 1.0)
+            # 小鱼：默认 0.80/0.85/0.90 ± 与 add 的离散档位（老镜像素材）
+            for k in (0.80, 0.81, 0.82, 0.83, 0.84, 0.85,
+                      0.86, 0.87, 0.88, 0.89, 0.90):
                 for d in (1, -1):
                     for ph in range(4):
                         _get_render("fish_%d_%d" % (d, ph), k, k, 1.0)
-            for k in (0.85, 0.88):
-                for ph in range(4):
-                    _get_render("jelly_1_%d" % ph, k, k, 1.0)
-            # 后续 add 的离散档位也预热（避免互动时首帧逐帧烘焙尖峰）
-            for k in (0.81, 0.82, 0.83, 0.84, 0.86, 0.87, 0.89):
-                for d in (1, -1):
-                    for ph in range(4):
-                        _get_render("fish_%d_%d" % (d, ph), k, k, 1.0)
-            for k in (0.86, 0.87):
-                for ph in range(4):
-                    _get_render("jelly_1_%d" % ph, k, k, 1.0)
-            for k in (0.90, 0.92, 0.93, 0.94):
-                for d in (1, -1):
-                    for ph in range(8):
-                        _get_render("manta_%d_%d" % (d, ph), k, k, 1.0)
         except Exception:
             pass
 
@@ -1049,7 +1079,12 @@ class Theme:
                     s._rend = _get_render(key, s.s, s.s, 1.0)
                     s._ck = ck
                 if s._rend:
-                    _draw_render(fb, s._rend, int(s.x + 0.5), int(s.y + 0.5), True)
+                    ix = int(s.x + 0.5)
+                    iy = int(s.y + 0.5)
+                    if s.ai:
+                        _draw_ai(fb, s._rend, ix, iy)   # AI 帧按 bbox 中心对齐
+                    else:
+                        _draw_render(fb, s._rend, ix, iy, True)
             if dg:
                 t2 = _tku()
 
@@ -1122,13 +1157,14 @@ class Theme:
                         n += 1
                 if n >= 3:
                     return
-                xa = random.uniform(80.0, 108.0)
-                yb = random.uniform(134.0, 150.0)
-                self._add("jelly", random.uniform(xa, xa + 34.0),
-                          random.choice((0.85, 0.88)), random.uniform(3.4, 5.0),
-                          xa, xa + 36.0, yb, random.uniform(5.0, 7.0),
-                          random.uniform(0.45, 0.6), yb - 8.0, yb + 8.0,
-                          2.6, random.uniform(0.0, 6.28),
+                xa = random.uniform(56.0, 150.0)
+                xb = min(xa + 40.0, 208.0)
+                yb = random.uniform(134.0, 156.0)
+                self._add("jelly", random.uniform(xa, xb), 0.55,
+                          random.uniform(3.2, 4.4), xa, xb,
+                          yb, random.uniform(5.0, 7.0),
+                          random.uniform(0.45, 0.6), yb - 8.0, min(yb + 8.0, 165.0),
+                          2.0, random.uniform(0.0, 6.28),
                           1 if random.random() < 0.5 else -1, False, 1.2)
             elif kind == "whale":
                 n = 0
@@ -1138,10 +1174,10 @@ class Theme:
                 if n >= 2:
                     return
                 self._add("manta", random.uniform(110.0, 170.0),
-                          random.choice((0.90, 0.95)), random.uniform(11.0, 14.0),
-                          84.0, 196.0, random.uniform(58.0, 64.0), 9.0, 0.33,
-                          46.0, 84.0, 2.0, random.uniform(0.0, 6.28),
-                          1 if random.random() < 0.5 else -1, True, 1.5)
+                          1.0, random.uniform(11.0, 14.0),
+                          84.0, 196.0, random.uniform(64.0, 72.0), 8.0, 0.33,
+                          50.0, 84.0, 1.0, random.uniform(0.0, 6.28),
+                          1 if random.random() < 0.5 else -1, False, 1.5)
         elif t == "tap":
             # 敲击彩蛋：全员惊吓加速 + 底部气泡爆发
             for s in self.swimmers:
