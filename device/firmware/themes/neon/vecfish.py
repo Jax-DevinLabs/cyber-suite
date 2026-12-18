@@ -132,71 +132,84 @@ def draw_fish(buf, w, ox, oy, size, rgb, phase, dirn=1, mouth=0):
         bresenham(buf, w, int(x0 + m * 0.5 * s), int(my + 0.8 * s), int(x0 + m * 0.8 * s), int(my), c)
 
 
-# ---- 鳐鱼矢量画法（v1.x 老板认可的连续扇翼，2026-12-17 恢复）----
-# 几何逻辑坐标：头朝右(+x)，宽三角翼(±y)，尾(-x)。单位=像素×s。
+# ---- 鳐鱼矢量画法 v5：菱形盘外形（v3.2 老板认可）+ 连续扇翼（v1.x 灵动）----
+# 几何逻辑坐标：头朝右(+x)，菱形盘翼展沿 ±y（v3.2 形状），尾(-x)。单位=像素×s。
+# 轮廓按 v3.2 素材 ray_b（38x68 菱形盘）描出：头(x15)→上翼尖(-3,-30)→
+# 尾根(-13,0)→下翼尖(-3,30)→回头，两翼带内凹弧（v3.2 的立体弧度）。
 _RAY_BODY = (
-    (16, 0), (14.5, -2.1), (13, -4.2), (11.5, -6.3), (10, -8.4), (8.5, -9.7),
-    (6, -11), (3, -12.8), (0, -14.5), (-3, -16.1), (-6, -17),
-    (-10, -16.2), (-14, -15.1), (-18, -14), (-15, -9.5), (-12, -5),
-    (-9, 0), (-12, 5), (-15, 9.5), (-18, 14), (-14, 15.1), (-10, 16.2),
-    (-6, 17), (-3, 16.1), (0, 14.5), (3, 12.8), (6, 11),
-    (8.5, 9.7), (10, 8.4), (11.5, 6.3), (13, 4.2), (14.5, 2.1),
+    (15, 0), (13, -4), (10, -9), (6, -15), (2, -21), (-1, -26), (-3, -30),
+    (-6, -26), (-8, -20), (-10, -13), (-12, -6), (-13, 0),
+    (-12, 6), (-10, 13), (-8, 20), (-6, 26), (-3, 30),
+    (-1, 26), (2, 21), (6, 15), (10, 9), (13, 4),
 )
-_RAY_TAIL = ((-9, 0), (-14, 0.8), (-19, 1.8), (-24, 3.0), (-29, 4.2))
+# 翼内弧（v3.2 的立体弧度：从翼尖沿内凹回到头侧，形成"弯刀"轮廓）
+_RAY_INNER_UP = ((-3, -30), (0, -24), (3, -16), (6, -8), (9, -2), (13, -4))
+_RAY_INNER_DN = ((-3, 30), (0, 24), (3, 16), (6, 8), (9, 2), (13, 4))
+_RAY_TAIL = ((-13, 0), (-18, 0.8), (-23, 1.8), (-28, 3.0), (-33, 4.2))
 _RAY_BANDS = (
-    ((-16, -11), (-13, -10.2), (-10, -9.4), (-7, -8.6), (-4, -7.6), (-1, -6.6), (2, -5.4), (5, -6)),
-    ((-16, 11), (-13, 10.2), (-10, 9.4), (-7, 8.6), (-4, 7.6), (-1, 6.6), (2, 5.4), (5, 6)),
+    ((-6, -24), (-3, -18), (0, -12), (3, -6), (6, -2)),
+    ((-6, 24), (-3, 18), (0, 12), (3, 6), (6, 2)),
 )
-_RAY_GILLS = (((8, -4), (4, -6)), ((9, -1), (5, -2)), ((9, 2), (5, 3)), ((8, 5), (4, 7)))
+_RAY_EYES = ((10, -2.2), (10, 2.2))
 
 
-def draw_ray(buf, bw, ox, oy, s, phase, dirn=1, c=None, tail_amp=4.0):
-    """矢量鳐鱼：翅膀 sin 波连续扇动（波从尾传向翼尖，翼尖幅度最大），
-    尾巴行波（根→尖振幅渐增+相位滞后），整条鱼每帧连续形变。
+def draw_ray(buf, bw, ox, oy, s, phase, dirn=1, c=None, tail_amp=4.0,
+             wing_amp=9.0):
+    """矢量鳐鱼 v5：v3.2 菱形盘外形 + v1.x 连续扇翼。
+    翅膀 sin 波沿翼展从体轴(|y|=0)传向翼尖(|y|=30)，翼尖振幅最大；
+    双翼同步扇（同相，像 v3.2 a上扬/b平展/c下压），各帧连续形变不翻页。
+    尾巴行波（根→尖振幅渐增+相位滞后）。
 
     buf: RGB565 缓冲(bw 像素宽)；ox,oy: 中心；s: 缩放(1≈1px/逻辑单位)
     phase: 连续扇翅相位(弧度)；dirn: 1 头朝右 / -1 头朝左；c: RGB565；
-    tail_amp: 尾尖振幅 px(逻辑单位)。
+    tail_amp: 尾尖振幅；wing_amp: 翼尖扇动幅度(逻辑单位)。
     """
     if c is None:
         c = ((120 >> 3) << 11) | ((220 >> 2) << 5) | (255 >> 3)  # 青蓝 0x4ADCFF
     m = dirn
-    # 翼波动：波沿翼展从尾(x=-18)传向头(x=+16)，翼尖|x|大振幅大
-    wv = lambda x: math.sin(phase - x * 0.16) * (abs(x) / 18.0) * 6.2
+    # 翼扇动：双翼同步"收展"——翼尖(|y|=30)x 前后移动（收窄/展宽菱形盘），
+    # 翼根(|y|=0)钉死；相位滞后随 |y| 增大 → 波从体轴传向翼尖（v1.x 灵动感）。
+    # wx=翼尖 x 位移，wy=轻微 y 起伏（增加立体感）。
+    def wing_shift(x, y):
+        u = abs(y) / 30.0
+        if u > 1.0: u = 1.0
+        ph = phase - u * 1.2
+        return (math.sin(ph) * wing_amp * (u ** 1.2),      # x：收展主位移
+                math.cos(ph) * 2.0 * (u ** 1.5))           # y：轻微起伏
 
-    def put(pts, col, close=False):
+    def put(pts, col, close=False, follow=True):
         n = len(pts)
         for i in range(n - 1):
-            x0 = ox + pts[i][0] * s * m
-            y0 = oy + pts[i][1] * s
-            x1 = ox + pts[i + 1][0] * s * m
-            y1 = oy + pts[i + 1][1] * s
-            bresenham(buf, bw, int(x0), int(y0), int(x1), int(y1), col)
+            x0, y0 = pts[i]; x1, y1 = pts[i + 1]
+            if follow:
+                dx0, dy0 = wing_shift(x0, y0); dx1, dy1 = wing_shift(x1, y1)
+            else:
+                dx0 = dy0 = dx1 = dy1 = 0.0
+            X0 = ox + (x0 + dx0) * s * m; Y0 = oy + (y0 + dy0) * s
+            X1 = ox + (x1 + dx1) * s * m; Y1 = oy + (y1 + dy1) * s
+            bresenham(buf, bw, int(X0), int(Y0), int(X1), int(Y1), col)
         if close and n > 2:
-            x0 = ox + pts[-1][0] * s * m; y0 = oy + pts[-1][1] * s
-            x1 = ox + pts[0][0] * s * m; y1 = oy + pts[0][1] * s
-            bresenham(buf, bw, int(x0), int(y0), int(x1), int(y1), col)
+            x0, y0 = pts[-1]; x1, y1 = pts[0]
+            dx0, dy0 = wing_shift(x0, y0); dx1, dy1 = wing_shift(x1, y1)
+            X0 = ox + (x0 + dx0) * s * m; Y0 = oy + (y0 + dy0) * s
+            X1 = ox + (x1 + dx1) * s * m; Y1 = oy + (y1 + dy1) * s
+            bresenham(buf, bw, int(X0), int(Y0), int(X1), int(Y1), col)
 
-    # 身体轮廓（翅膀带波动）
-    body = [(x, y + wv(x)) for x, y in _RAY_BODY]
-    put(body, c, close=True)
-    # 头鳍（蝠鲼标志的两只"耳朵"，随相位轻摆）
-    fw = math.sin(phase) * 1.0
-    put([(12, -3), (16, -6), (18, -5), (15, -2 + fw)], c)
-    put([(12, 3), (16, 6), (18, 5), (15, 2 - fw)], c)
+    # 身体轮廓（菱形盘，双翼同步收展扇）
+    put(_RAY_BODY, c, close=True)
+    # 翼内弧（立体弧度，随翼尖一起动）
+    put(_RAY_INNER_UP, c)
+    put(_RAY_INNER_DN, c)
     # 翼带（体积感）
     for band in _RAY_BANDS:
-        put([(x, y + wv(x) * 0.9) for x, y in band], c)
-    # 鳃线
-    for g in _RAY_GILLS:
-        put([(x, y + wv(x) * 0.3) for x, y in g], c)
-    # 眼睛
-    fill_disc(buf, bw, int(ox + 12 * s * m), int(oy - 2.4 * s), max(1, int(0.9 * s)), 0xFFFF)
-    fill_disc(buf, bw, int(ox + 12 * s * m), int(oy + 2.4 * s), max(1, int(0.9 * s)), 0xFFFF)
+        put(band, c)
+    # 眼睛（头部不随翼动）
+    for ex, ey in _RAY_EYES:
+        fill_disc(buf, bw, int(ox + ex * s * m), int(oy + ey * s),
+                  max(1, int(1.1 * s)), 0xFFFF)
     # 尾巴行波：相位沿尾长滞后，振幅从根0→尖tail_amp
-    tp = [(x, y) for x, y in _RAY_TAIL]
     tw = []
-    for i, (x, y) in enumerate(tp):
-        u = i / (len(tp) - 1)
+    for i, (x, y) in enumerate(_RAY_TAIL):
+        u = i / (len(_RAY_TAIL) - 1)
         tw.append((x, y + math.sin(phase + 1.0 + i * 0.5) * tail_amp * (u ** 1.4)))
-    put(tw, c)
+    put(tw, c, follow=False)
