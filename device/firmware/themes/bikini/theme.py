@@ -393,6 +393,8 @@ DIR_EPS = 1.2                     # |vx| 超过此值才更新朝向（迟滞，
 # 否则会破坏翻滚观感；只用巡游位置表现 motion。fish 仍是老镜像素材。
 FRAMES = {"manta": 24, "puffer": 24, "fish": 4, "jelly": 24}
 MIRROR = {"manta": False, "fish": True, "puffer": False, "jelly": False}
+# 站位角色（海绵宝宝/派大星）：AI 序列帧帧数（bin key = ai_sb_<0..11> / ai_pj_<0..11>）
+STAND_FRAMES = {"sb": 12, "pj": 12}
 # kind → AI 序列帧 key 前缀；不在表内则走老的 "<kind>_<dir>_<frame>" 契约
 AI_PREFIX = {"manta": "ai_whale", "jelly": "ai_jelly", "puffer": "ai_puffer"}
 AI_KINDS = ("manta", "jelly", "puffer")
@@ -940,9 +942,12 @@ class Theme:
         if _SPR is None:
             return
         try:
-            # 静态造景（含 span 扫描，首帧不卡）
-            for key in ("sb_1_0", "sb_1_1", "pj_1_0", "pj_1_1",
-                        "weed_1_0", "weed_1_1", "weed_1_2"):
+            # 静态造景（含 span 扫描，首帧不卡）；sb/pj 已换 AI 序列帧
+            # （无缩放分支 = 独立 bytearray 拷贝，预热后绘制期零开销）
+            for pre, n in STAND_FRAMES.items():
+                for ph in range(n):
+                    _get_render("ai_%s_%d" % (pre, ph), 1.0, 1.0, 1.0)
+            for key in ("weed_1_0", "weed_1_1", "weed_1_2"):
                 _get_render(key, 1.0, 1.0, 1.0)
             # AI 序列帧全部 72 帧（鲸鲨/河豚 s=1.0 直接引用 bin 区段，只做 span
             # 扫描；水母 s=0.55 走烘焙缓存预缩，避免绘制期尖峰）
@@ -1062,10 +1067,12 @@ class Theme:
                 rend = _get_render("weed_1_%d" % (int((wp + wo) / TAU * 3) % 3), 1.0, 1.0, 1.0)
                 if rend:
                     _draw_static(fb, rend, wx, seabed(wx) + 1, False)
-            r = _get_render("sb_1_%d" % (int(self.ph_sb / TAU * 2) % 2), 1.0, 1.0, 1.0)
+            # 海绵宝宝/派大星：AI 序列帧（ax 已烘成水平居中，复用 _draw_static
+            # 的居中/贴海床语义，只换 key）
+            r = _get_render("ai_sb_%d" % (int(self.ph_sb / TAU * STAND_FRAMES["sb"]) % STAND_FRAMES["sb"]), 1.0, 1.0, 1.0)
             if r:
                 _draw_static(fb, r, SB_X, seabed(SB_X) + 1, False)
-            r = _get_render("pj_1_%d" % (int(self.ph_pj / TAU * 2) % 2), 1.0, 1.0, 1.0)
+            r = _get_render("ai_pj_%d" % (int(self.ph_pj / TAU * STAND_FRAMES["pj"]) % STAND_FRAMES["pj"]), 1.0, 1.0, 1.0)
             if r:
                 _draw_static(fb, r, PJ_X, seabed(PJ_X) + 1, False)
             if dg:
