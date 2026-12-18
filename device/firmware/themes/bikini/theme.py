@@ -1,32 +1,32 @@
 # -*- coding: utf-8 -*-
 # ============================================================
-#  比奇堡霓虹缸 bikini v1.0.0 —— 精灵 blit 架构（MicroPython / ESP32-S3）
-#  以 themes/neon/theme.py 为骨架：blit_sprite/精灵加载/气泡/投喂框架全部沿用
-#  画风：霓虹灯管线稿（纯黑底 + 单色相亮线 + 柔光晕），暗底强辉光
+#  比奇堡霓虹缸 bikini v2.1.0 —— 精灵 blit 架构 + v2 矢量场景布局
+#  （MicroPython / ESP32-S3；板端 ~42ms/帧）
 #
-#  精灵格式（与 neon 逐字节兼容，资产方按此交付 bikini_sprites.bin + bikini_index.py）：
-#    bin = 各帧包围盒裁剪后的 RGB565 整块矩形连写（黑=0 透明）
-#    index: "<key>_<dir>_<frame>" -> (w, h, offset, bx, by)
-#    bx/by = 包围盒在 240x240 烘焙画布内的左上角；画布中心 (120,120) = blit 锚点
-#    key 契约：sb_1_0/1, pj_1_0/1, jelly_±1_0..3, whale_±1_0..3,
-#              fish_a_±1_0..3, fish_b_±1_0..3, weed_1_0..2
+#  架构：v1 高性能精灵 blit 骨架（viper span blit / ptr32 底图拷贝 / 加色封顶 /
+#        setup 自检 / 缩放调暗烘焙缓存）+ v2 矢量版的场景站位、运动参数与互动。
+#        生物每帧只做「相位→帧号」选择 + 一次 span blit 调用，无逐像素实时绘制。
 #
-#  内容（SPEC 第四节）：
-#    - 纯黑底 + 程序化浮游光点（静态暗点烘底图 + 少量动态闪烁点）
-#    - 远中近三层纵深：远层 fish 0.7 缩放+调暗 0.55 / 中层 jelly+whale 1.0 /
-#      近层 fish_b 1.2 大个体；恒速巡航 + 缓转弯 + 到边调头镜像切换
-#      （压缩→翻转→展开 的 2 帧过渡，水平压缩两档 0.65/0.30）
-#    - weed 摆动（3 帧循环）+ sb/pj 站底部中央两侧 idle（2 帧）
-#    - 气泡程序化上升（复用 neon 圆圈画法）
-#    - 投喂追食/敲击彩蛋（全员加速+气泡爆发）沿用 neon 框架
+#  精灵 key 契约（baker 交付 bikini_sprites.bin + bikini_index.py）：
+#    sb_1_0/1, pj_1_0/1, puffer_1_0..3, jelly_1_0..3（水母无镜像）,
+#    manta_±1_0..7, fish_±1_0..3, weed_1_0..2
+#    phase→frame: index = int(phase / (2π) * N) % N
+#    N: sb/pj=2, puffer/jelly/fish=4, manta=8, weed=3
 #
-#  性能：
-#    1. CPU 240MHz；blit 区段化直写——运行期扫描每帧非零区段（span）并缓存，
-#       每帧只对区段做行 memcpy（copy 层）/ 饱和加色（add 层），
-#       绝不逐像素循环画大图
-#    2. 缩放/调暗在首次使用时烘焙为缓存精灵（伴随 span 重扫），绘制零逐像素开销
-#    3. 整帧 fb 重建后一次推屏（与 neon 相同路径）
-#  降级：bin/index 缺失或 key 缺帧时少画对应精灵，绝不崩
+#  场景布局（对齐 doc/ref/bikini/vec_tank_sim.png）：
+#    底：海床线 y≈228；海绵宝宝 x=62 / 派大星 x=110 / 海草 x=185,218；
+#    上：蝠鲼 s0.95 y46~84 x84~196 缓滑翔镜像；河豚 s1.0 x104~152 y80~112；
+#    小鱼×3 分车道；水母×2 y131~156；气泡 8 颗常驻；暗星 + 黄青动态光点。
+#
+#  互动：feed 8 颗食物认领追食；tap 全员加速 1.4s + 12 气泡爆发；
+#        add fish≤5 / jelly≤3 / manta≤2；reset 重建。
+#
+#  性能设施（详见 _add_perpix / _spans_blit / _bg_copy 注释）：
+#    1) span 压成 6 字节/条扁平表，板端一条 viper 调遍所有 span；
+#    2) 加色逐通道封顶 r≤27/g≤58/b≤24，重叠不凑出纯白 0xFFFF；
+#    3) 缩放/调暗在首次使用时烘焙缓存（setup 预热本缸全部变体）；
+#    4) 整帧底图 ptr32 字拷贝；setup 做 viper vs Python 逐字节自检。
+#  降级：bin/index 缺失或 key 缺帧时少画对应精灵，绝不崩。
 # ============================================================
 import math
 import random
@@ -37,10 +37,11 @@ W = 240
 H = 240
 BK = 120          # 烘焙画布中心（240x240）——blit 锚点契约
 ROW = W * 2
-TURN_T = 0.48     # 调头镜像过渡时长（s）：压缩→翻转→展开 ≈ 2 帧中间态
-FAR_K = 0.7       # 远层缩放
-FAR_DIM = 0.55    # 远层调暗系数
-NEAR_K = 1.2      # 近层缩放
+FULL = W * H * 2
+TAU = 6.283185307179586
+BASE_BUB = 8      # 常驻气泡数（循环补充）
+MAX_BUB = 28      # 含彩蛋爆发的气泡上限
+MAX_FOOD = 24
 
 try:
     import machine
@@ -84,8 +85,8 @@ except ImportError:
 
 # ---- 带通道上限的饱和加色 + 区段化绘制（游泳层专用）----
 # 多只发光生物的密集线稿重叠时，逐通道饱和相加会凑满 RGB565 纯白（0xFFFF）
-# 形成刺眼白斑。给合成的 r/g/b 各设上限（27/58/24），任何叠加组合都不可
-# 能三通道同时打满 → 白斑从根上消除；单精灵颜色只损失顶格 1~2 级，不可感。
+# 形成刺眼白斑。给合成的 r/g/b 各设上限（27/58/24），任何叠加组合都不可能
+# 三通道同时打满 → 白斑从根上消除；单精灵颜色只损失顶格 1~2 级，不可感。
 #
 # 绘制路径（setup() 里 _pick_add() 自检定版并打印一次）：
 #   _spans_blit —— 烘焙期把 span 压成 6 字节/条 (row,xs,xl) 的扁平表，
@@ -358,42 +359,56 @@ except ImportError:
 def rgb(r, g, b):
     return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)
 
-C_SB = rgb(250, 214, 60)        # 海绵宝宝亮黄（光点/备用）
-C_PJ = rgb(245, 130, 190)       # 派大星亮粉
-C_JELLY = rgb(90, 210, 235)     # 水母青蓝
-C_WHALE = rgb(140, 220, 240)    # 鲸鲨浅青
-C_FISH_A = rgb(110, 225, 130)   # 小鱼亮绿
-C_FISH_B = rgb(250, 165, 70)    # 圆鱼橙
-C_WEED = rgb(90, 210, 120)      # 水草绿
-C_FOOD = rgb(163, 108, 54)      # 食物咖啡褐（与青色气泡明显区分）
-C_BUBBLE = rgb(79, 216, 245)    # 气泡青
+
+C_BUBBLE = rgb(79, 216, 245)      # 气泡青
+C_FOOD = rgb(250, 160, 60)        # 食物橙（暖色，与青色气泡/生物区分）
+C_FOOD_D = rgb(120, 70, 24)
+C_DOT_Y = rgb(250, 225, 80)       # 动态亮点：黄
+C_DOT_Y_D = rgb(120, 100, 34)
+C_DOT_C = rgb(90, 225, 250)       # 动态亮点：青
+C_DOT_C_D = rgb(38, 86, 98)
+C_SEABED = rgb(42, 28, 14)        # 极暗海床线（只作底边参照，不抢画面）
+
+# ---- 场景布局常量（对齐矢量版；blob 底边/中心贴海床线）----
+GROUND_Y = 228.0                  # 海床线基准（脚底/水草根部贴此线）
+SB_X, PJ_X = 62, 110              # 海绵宝宝 / 派大星 x
+SB_S, PJ_S = 1.0, 1.0
+WEED_X0, WEED_X1 = 185, 218       # 两丛海草 x（根部贴海床）
+WEED_S = 1.0
+DIR_EPS = 1.2                     # |vx| 超过此值才更新朝向（迟滞，防抖）
+
+# 生物 → (帧数, 有无镜像)；frame = int(phase / TAU * N) % N
+FRAMES = {"manta": 8, "puffer": 4, "fish": 4, "jelly": 4}
+MIRROR = {"manta": True, "fish": True, "puffer": False, "jelly": False}
 
 T = [0.0]
-FOODS = []
-BUBBLES = []
+FOODS = []        # [x, y, eaten, claim_idx]
+BUBBLES = []      # [x0, y, r, vy, ph, amp, wf, extra, xcur]
 FISH_SPEED_K = 1.0
 PLANT_SPEED_K = 1.0
-_swim_scale = lambda s: s.scale   # sort key（每帧现造 lambda 会分配）
 
-# ---- 板端一次性性能诊断：前 90 帧分段计时，结束打一行 breakdown（PC 无 ticks 跳过）----
+# ---- 板端一次性性能诊断（PC 无 ticks_us 自动跳过）----
 try:
     from time import ticks_us as _tku, ticks_diff as _tkd
 except Exception:
     _tku = None
 _DIAG_N = 120
 _DIAG = [0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]   # [帧数, update, bgcopy, static, swim, fx, show] ms
+_ZEROS = bytes(FULL)
+
 
 def seabed(x):
-    # 缓弯海床（与 neon 同式）：贴底生物/造景 y 跟着走
-    return int(219.0 + 3.4 * math.sin(x * 0.026) + 1.8 * math.sin(x * 0.061 + 1.1))
+    # 缓弯海床线（y≈226~230）
+    return int(GROUND_Y + 1.2 * math.sin(x * 0.031) + 0.8 * math.sin(x * 0.073 + 1.1))
 
 
-# ---------- 底层像素原语（直接写 fb，抄自 neon） ----------
+# ---------- 底层像素原语（直接写 fb，RGB565 大端） ----------
 def _px_fb(fb, x, y, c):
     if x < 0 or x >= W or y < 0 or y >= H or c == 0:
         return
     i = (y * W + x) << 1
-    fb[i] = c >> 8; fb[i + 1] = c & 0xFF
+    fb[i] = c >> 8
+    fb[i + 1] = c & 0xFF
 
 
 def _circle_fb(fb, cx, cy, r, c):
@@ -411,29 +426,12 @@ def _circle_fb(fb, cx, cy, r, c):
             err -= 2 * x + 1
 
 
-def _glow_fb(fb, x, y, c, h):
-    if x < 0 or x >= W or y < 0 or y >= H:
-        return
-    i = (y * W + x) << 1
-    if h:
-        hi = h >> 8; lo = h & 0xFF
-        if y > 0:
-            j = i - (W << 1)
-            if fb[j] == 0 and fb[j + 1] == 0:
-                fb[j] = hi; fb[j + 1] = lo
-        if y < H - 1:
-            j = i + (W << 1)
-            if fb[j] == 0 and fb[j + 1] == 0:
-                fb[j] = hi; fb[j + 1] = lo
-        if x > 0:
-            j = i - 2
-            if fb[j] == 0 and fb[j + 1] == 0:
-                fb[j] = hi; fb[j + 1] = lo
-        if x < W - 1:
-            j = i + 2
-            if fb[j] == 0 and fb[j + 1] == 0:
-                fb[j] = hi; fb[j + 1] = lo
-    fb[i] = c >> 8; fb[i + 1] = c & 0xFF
+def _food_fb(fb, x, y):
+    # 菱形小光点（亮芯 + 暗边）
+    _px_fb(fb, x, y, C_FOOD); _px_fb(fb, x + 1, y, C_FOOD); _px_fb(fb, x - 1, y, C_FOOD)
+    _px_fb(fb, x, y + 1, C_FOOD); _px_fb(fb, x, y - 1, C_FOOD)
+    _px_fb(fb, x + 2, y, C_FOOD_D); _px_fb(fb, x - 2, y, C_FOOD_D)
+    _px_fb(fb, x, y + 2, C_FOOD_D); _px_fb(fb, x, y - 2, C_FOOD_D)
 
 
 # ---------- 区段化渲染：span 扫描 + 缓存（缩放/调暗烘焙） ----------
@@ -550,156 +548,199 @@ def _draw_render(fb, rend, x, y, add):
     _spans_blit(fb, mv, off, w, flat, nspan, px0, py0, 1 if add else 0)
 
 
-def _draw_static(fb, rend, x):
-    """底部造景（weed/sb/pj）：底边贴海床线，copy 段直写"""
+def _draw_static(fb, rend, x, foot_y, add=False):
+    """底部造景（weed/sb/pj）：blob 底边贴 foot_y（海床），copy 段直写"""
     mv, off, w, h, ddx, ddy, flat, nspan, capped = rend
-    y = seabed(x) + 3 + ddy - h
-    _draw_render(fb, rend, x, y, False)
+    y = foot_y + ddy - h
+    _draw_render(fb, rend, x, y, add)
 
 
-# ---------- 游泳生物 ----------
-class Swimmer:
-    def __init__(self, kind, x, y, scale, dim, speed, band, bob_a, bob_o, xa, xb, idx):
-        self.kind = kind          # fish_a / fish_b / jelly / whale
-        self.x = float(x); self.y = float(y)
-        self.scale = scale
-        self.dim = dim
-        self.speed = speed        # px/s 恒速巡航
-        self.y0, self.y1 = band   # 该层纵深带（避开站立区 sb/pj 与水草丛）
-        self.xa, self.xb = xa, xb # 水平巡逻边界
-        self.bob_a = bob_a        # 垂直正弦起伏幅度
-        self.bob_o = bob_o        # 垂直正弦角频率
-        self.idx = idx
-        self.dir = 1 if random.random() < 0.5 else -1
-        self.phase = random.uniform(0, 4)
-        self.by = 0.0             # 垂直基准缓变
-        self.by_t = 0.0
-        self.wt = random.uniform(3, 7)
-        self.turn = 0.0           # >0：调头镜像过渡中
-        self.flip = False         # 过渡中点已翻转 dir
-        self.new_dir = 1
-        self.burst = 1.0
-        self.bt = random.uniform(1.5, 3.5)
-        self.boost = 0.0          # 敲击彩蛋加速计时
-        self.chew = 0.0           # 咬到食物后的停顿
+# ---------- 游动生物（矢量版运动参数 + 相位帧选择） ----------
+class Critter:
+    def __init__(self, kind, x, s, speed, xa, xb, ybase, amp, yw, ymin, ymax,
+                 freq, ph0, idx, dir0=1, chase=True, rate=2.4,
+                 chase_box=(22.0, W - 22.0, 40.0, 150.0)):
+        self.kind = kind          # manta / fish / puffer / jelly
+        self.x = float(x)
+        self.y = float(ybase)
+        self.s = s
+        self.speed = speed        # 巡航速度 px/s
+        self.xa, self.xb = xa, xb # 水平巡游边界（中心坐标）
+        self.cx0, self.cx1, self.cy0, self.cy1 = chase_box   # 追食活动框（不越区叠画）
+        self.ybase = ybase        # 垂直基准
+        self.amp = amp            # 垂直正弦幅度
+        self.yw = yw              # 垂直正弦角频率
+        self.ymin, self.ymax = ymin, ymax   # 垂直巡游范围（中心坐标）
+        self.freq = freq          # 绘制相位推进角速度（rad/s）
+        self.ph0 = ph0            # 各自偏移（垂直起伏相位 + 初始绘制相位）
+        self.ph = ph0
+        self.idx = idx            # 食物认领 id
+        self.dir = dir0           # 巡游目标方向 ±1
+        self.vx = 0.0
+        self.vy = 0.0
+        self.dirn = dir0          # 绘制镜像（带迟滞）
+        self.boost = 0.0          # 敲击彩蛋加速剩余时间
+        self.chew = 0.0           # 咬到食物后停顿
+        self.chase = chase
+        self.rate = rate          # 速度矢量滞后系数（越大转向越急）
         self._ck = None           # 上次渲染缓存键（免每帧 dict 查找）
         self._rend = None
 
-    def _start_turn(self, nd):
-        if self.turn > 0:
-            return
-        if self.kind == "jelly":
-            # 水母是正面素材，无镜像帧（bikini_index 只有 jelly_1_*）：
-            # 到边直接反向漂移，不做压缩调头过渡
-            self.dir = nd
-            return
-        self.turn = TURN_T
-        self.flip = False
-        self.new_dir = nd
-
-    def update(self, dt):
-        tm = T[0]
-        self.bt -= dt
-        if self.bt <= 0:
-            self.burst = random.uniform(0.75, 1.3)
-            self.bt = random.uniform(1.5, 3.5)
-        if self.boost > 0:
+    def update(self, dt, tm):
+        if self.boost > 0.0:
             self.boost -= dt
-        if self.chew > 0:
+        if self.chew > 0.0:
             self.chew -= dt
-            return
-        if self.turn > 0:
-            # 调头过渡：压缩→中点翻转→展开，位置缓移
-            self.turn -= dt
-            p = 1.0 - self.turn / TURN_T
-            if p >= 0.5 and not self.flip:
-                self.flip = True
-                self.dir = self.new_dir
-            if self.turn <= 0:
-                self.turn = 0.0
-            self.x += self.dir * self.speed * 0.3 * dt * FISH_SPEED_K
-        else:
-            sp = self.speed * self.burst * FISH_SPEED_K * (2.2 if self.boost > 0 else 1.0)
-            tgt = None
-            # 追食（投喂框架沿用 neon：认领制防挤堆）
-            best = None; bd = 1e9
+        sp_k = FISH_SPEED_K
+        boosting = self.boost > 0.0
+        # 相位连续累加（加速时摆动更快）→ 帧号 int(ph/TAU*N)%N
+        self.ph += dt * self.freq * sp_k * (2.0 if boosting else 1.0)
+        if self.ph > 6283.0:
+            self.ph -= 6283.0
+        sp = self.speed * sp_k * (2.2 if boosting else 1.0)
+        dvx = 0.0
+        dvy = 0.0
+        chasing = False
+        rate = self.rate
+        if self.chase and self.chew <= 0.0 and len(FOODS) > 0:
+            # 认领制追食：每条鱼只追最近且未被别人认领的食物
+            best = None
+            bd = 1e9
             for fd in FOODS:
                 if fd[2]:
                     continue
                 cl = fd[3]
                 if cl != -1 and cl != self.idx:
                     continue
-                d = abs(fd[0] - self.x) + abs(fd[1] - self.y) * 1.3
+                d = abs(fd[0] - self.x) + abs(fd[1] - self.y) * 1.4
                 if d < bd:
-                    bd = d; best = fd
-            if best is not None and bd < 150:
-                tgt = best
-                if len(best) > 3:
+                    bd = d
+                    best = fd
+            if best is not None and bd < 170.0:
+                chasing = True
+                if best[3] == -1:
                     best[3] = self.idx
                 dx = best[0] - self.x
-                nd = 1 if dx > 0 else -1
-                if nd != self.dir and abs(dx) > 14:
-                    self._start_turn(nd)
-                self.x += (1 if self.dir > 0 else -1) * sp * 1.6 * dt
-                self.y += (best[1] - self.y) * min(1.0, dt * 2.0)
-                if bd < 10:
+                dy = best[1] - self.y
+                lim = sp * 2.0
+                dvx = dx * 3.0
+                dvy = dy * 3.0
+                if dvx > lim:
+                    dvx = lim
+                elif dvx < -lim:
+                    dvx = -lim
+                if dvy > lim:
+                    dvy = lim
+                elif dvy < -lim:
+                    dvy = -lim
+                if dx * dx + dy * dy < 100.0:      # 距食物 <10px：吃掉
                     best[2] = 1
-                    if len(best) > 3:
-                        best[3] = -1
-                    self.chew = random.uniform(0.4, 0.7)
-            if tgt is None:
-                self.x += self.dir * sp * dt
-                if self.dir > 0 and self.x > self.xb:
-                    self._start_turn(-1)
-                elif self.dir < 0 and self.x < self.xa:
-                    self._start_turn(1)
-                # 垂直：基线缓变 + 正弦波浪（缓转弯观感）
-                self.wt -= dt
-                if self.wt <= 0:
-                    self.wt = random.uniform(3, 7)
-                    self.by_t = random.uniform(-10, 10)
-                step = (self.by_t - self.by) * min(1.0, dt * 0.7)
-                self.by += step
-                self.y += step + math.cos(tm * self.bob_o + self.phase) * self.bob_a * self.bob_o * dt
-        if self.x < self.xa:
-            self.x = self.xa
-        elif self.x > self.xb:
-            self.x = self.xb
-        if self.y < self.y0:
-            self.y = self.y0
-        elif self.y > self.y1:
-            self.y = self.y1
+                    best[3] = -1
+                    self.chew = 0.45
+                    dvx = 0.0
+                    dvy = 0.0
+                rate = 3.4
+        if not chasing:
+            if self.chew > 0.0:
+                dvx = 0.0
+                dvy = 0.0
+                rate = 6.0
+            else:
+                if self.dir > 0 and self.x >= self.xb:
+                    self.dir = -1
+                elif self.dir < 0 and self.x <= self.xa:
+                    self.dir = 1
+                dvx = self.dir * sp
+                yc = self.ybase + self.amp * math.sin(tm * self.yw + self.ph0)
+                if yc < self.ymin:
+                    yc = self.ymin
+                elif yc > self.ymax:
+                    yc = self.ymax
+                dvy = (yc - self.y) * 1.6
+                if dvy > 26.0:
+                    dvy = 26.0
+                elif dvy < -26.0:
+                    dvy = -26.0
+        k = dt * rate
+        if k > 1.0:
+            k = 1.0
+        self.vx += (dvx - self.vx) * k
+        self.vy += (dvy - self.vy) * k
+        self.x += self.vx * dt
+        self.y += self.vy * dt
+        # 边界：巡游锁定车道；追食限制在各生物活动框内（不冲到缸底压住站立角色）
+        if not chasing:
+            if self.x < self.xa:
+                self.x = self.xa
+            elif self.x > self.xb:
+                self.x = self.xb
+            if self.y < self.ymin - 8.0:
+                self.y = self.ymin - 8.0
+            elif self.y > self.ymax + 8.0:
+                self.y = self.ymax + 8.0
+        else:
+            if self.x < self.cx0:
+                self.x = self.cx0
+                if self.vx < 0.0:
+                    self.vx = 0.0
+            elif self.x > self.cx1:
+                self.x = self.cx1
+                if self.vx > 0.0:
+                    self.vx = 0.0
+            if self.y < self.cy0:
+                self.y = self.cy0
+                if self.vy < 0.0:
+                    self.vy = 0.0
+            elif self.y > self.cy1:
+                self.y = self.cy1
+                if self.vy > 0.0:
+                    self.vy = 0.0
+        if self.x < 12.0:
+            self.x = 12.0
+            if self.vx < 0.0:
+                self.vx = 0.0
+        elif self.x > W - 12.0:
+            self.x = W - 12.0
+            if self.vx > 0.0:
+                self.vx = 0.0
+        if self.y < 14.0:
+            self.y = 14.0
+            if self.vy < 0.0:
+                self.vy = 0.0
+        elif self.y > 214.0:
+            self.y = 214.0
+            if self.vy > 0.0:
+                self.vy = 0.0
+        # 朝向镜像：带迟滞，转向时先减速停住再翻，不抖
+        if self.vx > DIR_EPS:
+            self.dirn = 1
+        elif self.vx < -DIR_EPS:
+            self.dirn = -1
 
     def render_key(self):
-        # 水母为正面素材，恒用 dir=1 帧（运动方向照翻，画面不镜像）
-        d = self.dir if self.kind != "jelly" else 1
-        if self.turn > 0:
-            return "%s_%d_0" % (self.kind, d)   # 过渡期帧冻结相位 0
-        ph = int(T[0] * 2.6 + self.phase) % 4
-        return "%s_%d_%d" % (self.kind, d, ph)
-
-    def kx(self):
-        # 调头压缩两档（≈2 帧中间态）
-        if self.turn > 0:
-            p = 1.0 - self.turn / TURN_T
-            if p < 0.25 or p >= 0.75:
-                return 0.65
-            return 0.3
-        return 1.0
+        # phase → frame；水母/河豚为正面素材，恒用 dir=1 帧（运动照翻，画面不镜像）
+        n = FRAMES.get(self.kind, 4)
+        d = self.dirn if MIRROR.get(self.kind, False) else 1
+        fi = int(self.ph / TAU * n) % n
+        return "%s_%d_%d" % (self.kind, d, fi)
 
 
 class Theme:
-    custom_show = True   # 本主题自管推屏（与 neon 相同）
+    custom_show = True   # 本主题自管推屏（整帧推 fb，不走 cv.show）
 
     def __init__(self, api):
         self.api = api
         self.cv = api.cv
         self.disp = getattr(api, "disp", None)
         self.swimmers = []
+        self.weeds = ((WEED_X0, 0.0), (WEED_X1, 1.9))   # (x, 相位偏移)
         self.t = 0.0
+        self.fb = None
+        self.bg = None
 
+    # ---------- 生命周期 ----------
     def setup(self, cfg):
-        global SPRITES, SPR_SIZE, _SPR, FISH_SPEED_K, PLANT_SPEED_K
+        global FISH_SPEED_K, PLANT_SPEED_K
         # 惰性加载精灵索引（PC 模拟器路径不同，运行时补 sys.path）
         if not SPRITES or _SPR is None:
             try:
@@ -709,93 +750,71 @@ class Theme:
                 if _d not in sys.path:
                     sys.path.insert(0, _d)
                 from bikini_index import SPRITES as _SI, SPR_SIZE as _SS
-                SPRITES = _SI; SPR_SIZE = _SS
+                globals()["SPRITES"] = _SI
+                globals()["SPR_SIZE"] = _SS
                 _load_sprites()
             except Exception:
                 pass
-        FISH_SPEED_K = max(0.2, min(3.0, float(cfg.get("fishSpeed", 100)) / 100.0))
-        PLANT_SPEED_K = max(0.1, min(3.0, float(cfg.get("plantSpeed", 100)) / 100.0))
+        try:
+            FISH_SPEED_K = max(0.2, min(3.0, float(cfg.get("fishSpeed", 100)) / 100.0))
+        except Exception:
+            FISH_SPEED_K = 1.0
+        try:
+            PLANT_SPEED_K = max(0.1, min(3.0, float(cfg.get("plantSpeed", 100)) / 100.0))
+        except Exception:
+            PLANT_SPEED_K = 1.0
+        if self.fb is None:
+            self.fb = bytearray(FULL)
+            self.bg = bytearray(FULL)
+            self._bake_bg()
         random.seed(42)
-        self.bg = bytearray(W * H * 2)   # 整帧底图（PSRAM）
-        self.fb = bytearray(W * H * 2)   # 全帧缓冲
-        self._bake_bottom()
-        self.weed_ph = 0.0
-        self.weeds = ({"x": 26, "o": 0.0}, {"x": 214, "o": 1.3})
-        FOODS.clear()
-        BUBBLES.clear()
+        self._init_scene()
         _RENDER_CACHE.clear()
-        self.swimmers = []
-        self._spawn_default()
         self._prewarm()
         _pick_add()
-        print("[bikini] add-blit=%s viper_def=%d" % (_ADD_MODE, 1 if _add_viper is not None else 0))
+        print("[bikini] add-blit=%s viper_bg=%d swimmers=%d" %
+              (_ADD_MODE, 1 if _bg_copy is not None else 0, len(self.swimmers)))
+        for i in range(1, 7):
+            _DIAG[i] = 0.0
         _DIAG[0] = 0
-        _DIAG[1] = _DIAG[2] = _DIAG[3] = _DIAG[4] = _DIAG[5] = _DIAG[6] = 0.0
         gc.collect()
 
-    def _spawn_default(self):
-        # 纵深带按真素材几何推算：站立区 sb 顶≈154 / pj 顶≈149，水草丛顶≈135
-        # 远层鱼底 y+13≤121 ✓；水母底 y+31≤133 ✓；鲸鲨底 y+29≤133 ✓；
-        # 近层鱼底 y+23≤147 < pj 顶 ✓（上下都不压站立区）
-        def sw(kind, x, y, k, dim, speed, band, ba, bo, xa=24, xb=216):
-            self.swimmers.append(Swimmer(kind, x, y, k, dim, speed, band, ba, bo,
-                                         xa, xb, len(self.swimmers)))
-        # 远层：小鱼 0.7 缩放 + 调暗
-        sw("fish_a", 60, 62, FAR_K, FAR_DIM, 11, (36, 108), 5, 0.8)
-        sw("fish_b", 170, 88, FAR_K, FAR_DIM, 9, (36, 108), 5, 0.7)
-        sw("fish_a", 120, 46, FAR_K, FAR_DIM, 13, (36, 108), 4, 0.9)
-        # 中层：水母 ×2 + 鲸鲨（dim 0.85 轻度调暗：配合 _blit_add_cap 通道上限，双层/三层加色
-        # 叠加都凑不齐 RGB565 纯白（0xFFFF），消除过饱和白斑；
-        # 近层保持全亮 → 远<中<近 的亮度纵深更清晰）
-        sw("jelly", 90, 92, 1.0, 0.85, 6, (44, 102), 8, 0.5)
-        sw("jelly", 160, 70, 1.0, 0.85, 7, (44, 102), 9, 0.6)
-        sw("whale", 120, 100, 1.0, 0.85, 16, (56, 104), 6, 0.4, xa=30, xb=210)
-        # 近层：1.2 大个体（底沿 y+23≤133，全部水层都在水草丛顶(~134)与站立区顶(~148)之上）
-        sw("fish_b", 110, 100, NEAR_K, 1.0, 20, (90, 110), 4, 0.5)
+    def teardown(self):
+        FOODS.clear()
+        BUBBLES.clear()
+        self.swimmers = []
 
-    def _prewarm(self):
-        # 预烘焙常用缩放/调暗/调头过渡精灵（setup 一次性，绘制期零逐像素开销）
-        if _SPR is None:
-            return
-        try:
-            for kind, k, dim in (("fish_a", FAR_K, FAR_DIM), ("fish_b", FAR_K, FAR_DIM),
-                                 ("fish_b", NEAR_K, 1.0)):
-                for d in (1, -1):
-                    for ph in range(4):
-                        _get_render("%s_%d_%d" % (kind, d, ph), k, k, dim)
-            # 调头压缩（帧冻结相位 0）：远层两种鱼 + 近层 fish_b
-            for kind in ("fish_a", "fish_b"):
-                for d in (1, -1):
-                    for s in (0.65, 0.3):
-                        _get_render("%s_%d_0" % (kind, d), FAR_K * s, FAR_K, FAR_DIM)
-            for d in (1, -1):
-                for s in (0.65, 0.3):
-                    _get_render("fish_b_%d_0" % d, NEAR_K * s, NEAR_K, 1.0)
-            # 静态造景全帧预热（含 span 扫描，首帧不卡）+ 中层生物运行帧全预热
-            # （whale/jelly 默认 dim 0.85，不预热会在头几帧逐帧烘焙 → 尖峰 + GC 压力）
-            for key in ("sb_1_0", "sb_1_1", "pj_1_0", "pj_1_1",
-                        "weed_1_0", "weed_1_1", "weed_1_2"):
-                _get_render(key, 1.0, 1.0, 1.0)
-            for key in ("jelly_1_0", "jelly_1_1", "jelly_1_2", "jelly_1_3",
-                        "whale_1_0", "whale_1_1", "whale_1_2", "whale_1_3",
-                        "whale_-1_0", "whale_-1_1", "whale_-1_2", "whale_-1_3"):
-                _get_render(key, 1.0, 1.0, 0.85)
-        except Exception:
-            pass
+    def _init_scene(self):
+        FOODS.clear()
+        BUBBLES.clear()
+        self.swimmers = []
+        self._nid = 0
+        self.weed_ph = 0.0
+        self.ph_sb = 0.0
+        self.ph_pj = 0.0
+        self._spawn_default()
+        # 初始气泡：均匀散布在上升路径上，入场即有连续气泡流
+        for i in range(BASE_BUB):
+            b = self._new_bubble(False)
+            b[1] = 14.0 + i * (208.0 / BASE_BUB) + random.uniform(0.0, 14.0)
+            b[8] = b[0]
+            BUBBLES.append(b)
 
-    def _bake_bottom(self):
-        # 纯黑底 + 弯曲海床线 + 静态浮游暗点（一次性烘进底图）
+    def _bake_bg(self):
+        # 纯黑底 + 极暗海床线 + 稀疏静态暗星（一次性烘进底图）
         buf = self.bg
-        w = W
+        buf[:] = _ZEROS
 
         def put(x, y, c):
-            if y < 0 or y >= H or x < 0 or x >= w or c == 0:
+            if x < 0 or x >= W or y < 0 or y >= H or c == 0:
                 return
-            i = (y * w + x) << 1
-            buf[i] = c >> 8; buf[i + 1] = c & 0xFF
+            i = (y * W + x) << 1
+            buf[i] = c >> 8
+            buf[i + 1] = c & 0xFF
 
         def ln(x0, y0, x1, y1, c):
-            dx = abs(x1 - x0); dy = -abs(y1 - y0)
+            dx = abs(x1 - x0)
+            dy = -abs(y1 - y0)
             sx = 1 if x0 < x1 else -1
             sy = 1 if y0 < y1 else -1
             err = dx + dy
@@ -805,27 +824,131 @@ class Theme:
                     break
                 e2 = err << 1
                 if e2 >= dy:
-                    err += dy; x0 += sx
+                    err += dy
+                    x0 += sx
                 if e2 <= dx:
-                    err += dx; y0 += sy
+                    err += dx
+                    y0 += sy
 
         prev = None
-        for x in range(0, w, 3):
-            y = int(seabed(x))
-            if prev is not None:
-                ln(prev[0], prev[1], x, y, C_FISH_B)   # 海床暗橙线（同 neon C_SAND）
+        for x in range(0, W + 1, 3):
+            if x > W - 1:
+                x = W - 1
+            y = seabed(x)
+            if prev is not None and prev[0] != x:
+                ln(prev[0], prev[1], x, y, C_SEABED)
             prev = (x, y)
-        # 静态浮游暗点（调暗三色轮换）
-        dot_cols = (rgb(60, 90, 70), rgb(50, 70, 95), rgb(80, 65, 60))
+            if x >= W - 1:
+                break
+        # 稀疏静态暗星（三种暗色轮换）
+        dot_cols = (rgb(44, 62, 78), rgb(58, 56, 34), rgb(30, 50, 54))
         random.seed(7)
-        for i in range(36):
-            dx = 8 + (i * 37 + random.randint(0, 18)) % (w - 16)
-            dy = 18 + (i * 53 + random.randint(0, 40)) % 180
-            if dy > seabed(dx) - 6:
+        for i in range(34):
+            dx = 6 + (i * 43 + random.randint(0, 24)) % (W - 12)
+            dy = 10 + (i * 59 + random.randint(0, 46)) % 205
+            if dy > seabed(dx) - 10:
                 continue
             put(dx, dy, dot_cols[i % 3])
         random.seed(42)
 
+    # ---------- 场景装配 ----------
+    def _add(self, kind, x, s, speed, xa, xb, ybase, amp, yw, ymin, ymax,
+             freq, ph0, dir0=1, chase=True, rate=2.4, chase_box=None):
+        if chase_box is None:
+            if kind == "manta":
+                chase_box = (62.0, 208.0, 40.0, 98.0)
+            elif kind == "puffer":
+                chase_box = (96.0, 160.0, 74.0, 124.0)
+            elif kind == "fish":
+                cy0 = ymin - 18.0
+                if cy0 < 84.0:
+                    cy0 = 84.0
+                chase_box = (22.0, W - 22.0, cy0, 150.0)
+            else:
+                chase_box = (xa, xb, ymin - 6.0, ymax + 6.0)
+        c = Critter(kind, x, s, speed, xa, xb, ybase, amp, yw, ymin, ymax,
+                    freq, ph0, self._nid, dir0, chase, rate, chase_box)
+        self._nid += 1
+        self.swimmers.append(c)
+        return c
+
+    def _spawn_default(self):
+        # 上层：青色蝠鲼（大，宽域缓滑翔，y≈46~84）
+        self._add("manta", 150.0, 0.95, 13.0, 84.0, 196.0, 62.0, 9.0, 0.33,
+                  46.0, 84.0, 2.0, 0.4, -1, True, 1.5)
+        # 中层：黄色河豚（居中区上下浮动巡游 x≈104~152, y≈80~112）
+        self._add("puffer", 128.0, 1.0, 8.5, 104.0, 152.0, 94.0, 8.0, 0.50,
+                  80.0, 112.0, 4.2, 1.1, 1, True, 2.6)
+        # 青色小鱼 ×3（中层/下层穿梭；各自车道错开）
+        self._add("fish", 60.0, 0.90, 22.0, 24.0, 170.0, 112.0, 5.0, 0.80,
+                  104.0, 124.0, 7.5, 0.3, 1, True, 3.0)
+        self._add("fish", 62.0, 0.85, 17.0, 20.0, 96.0, 130.0, 4.0, 0.70,
+                  123.0, 136.0, 8.2, 2.4, -1, True, 3.0)
+        self._add("fish", 186.0, 0.80, 19.0, 165.0, 212.0, 110.0, 4.0, 0.90,
+                  103.0, 117.0, 7.0, 4.1, -1, True, 3.0)
+        # 中下层：紫色水母 ×2（缓慢漂浮，正面不镜像、不追食）
+        self._add("jelly", 112.0, 0.88, 4.5, 100.0, 132.0, 138.0, 6.0, 0.55,
+                  131.0, 145.0, 2.6, 0.0, 1, False, 1.2)
+        self._add("jelly", 164.0, 0.85, 3.8, 140.0, 188.0, 148.0, 7.0, 0.45,
+                  139.0, 156.0, 2.3, 1.7, -1, False, 1.2)
+
+    def _prewarm(self):
+        # 预烘焙本缸全部缩放/调暗/镜像/相位变体（setup 一次性，绘制期零逐像素开销）
+        if _SPR is None:
+            return
+        try:
+            # 静态造景（含 span 扫描，首帧不卡）
+            for key in ("sb_1_0", "sb_1_1", "pj_1_0", "pj_1_1",
+                        "weed_1_0", "weed_1_1", "weed_1_2"):
+                _get_render(key, 1.0, 1.0, 1.0)
+            # 默认生物：manta 0.95 ± / puffer 1.0 / fish 0.80,0.85,0.90 ± / jelly 0.85,0.88
+            for d in (1, -1):
+                for ph in range(8):
+                    _get_render("manta_%d_%d" % (d, ph), 0.95, 0.95, 1.0)
+            for ph in range(4):
+                _get_render("puffer_1_%d" % ph, 1.0, 1.0, 1.0)
+            for k in (0.80, 0.85, 0.90):
+                for d in (1, -1):
+                    for ph in range(4):
+                        _get_render("fish_%d_%d" % (d, ph), k, k, 1.0)
+            for k in (0.85, 0.88):
+                for ph in range(4):
+                    _get_render("jelly_1_%d" % ph, k, k, 1.0)
+            # 后续 add 的离散档位也预热（避免互动时首帧逐帧烘焙尖峰）
+            for k in (0.81, 0.82, 0.83, 0.84, 0.86, 0.87, 0.89):
+                for d in (1, -1):
+                    for ph in range(4):
+                        _get_render("fish_%d_%d" % (d, ph), k, k, 1.0)
+            for k in (0.86, 0.87):
+                for ph in range(4):
+                    _get_render("jelly_1_%d" % ph, k, k, 1.0)
+            for k in (0.90, 0.92, 0.93, 0.94):
+                for d in (1, -1):
+                    for ph in range(8):
+                        _get_render("manta_%d_%d" % (d, ph), k, k, 1.0)
+        except Exception:
+            pass
+
+    # ---------- 气泡 ----------
+    def _new_bubble(self, extra, x0=None):
+        if x0 is None:
+            x0 = random.uniform(14.0, W - 14.0)
+        if extra:
+            r = random.choice((1, 2, 2, 3))
+            vy = random.uniform(34.0, 56.0)
+            amp = random.uniform(2.0, 6.0)
+            y = seabed(x0) - 2.0 - random.uniform(0.0, 30.0)
+            ex = 1
+        else:
+            r = random.choice((2, 2, 3, 3, 4))
+            vy = random.uniform(14.0, 24.0)
+            amp = random.uniform(3.0, 9.0)
+            y = seabed(x0) - 2.0 - random.uniform(0.0, 6.0)
+            ex = 0
+        return [x0, y, r, vy, random.uniform(0.0, 6.28), amp,
+                random.uniform(1.0, 2.4), ex, x0]
+
+    # ---------- 每帧逻辑 ----------
     def update(self, dt):
         if _tku is None or _DIAG[0] >= _DIAG_N:
             self._update(dt)
@@ -835,31 +958,48 @@ class Theme:
         _DIAG[1] += _tkd(_tku(), t0) / 1000.0
 
     def _update(self, dt):
-        dt = dt / 1000.0   # 框架传毫秒 → 内部逻辑用秒
+        dt = dt * 0.001
+        if dt <= 0.0:
+            return
+        if dt > 0.2:
+            dt = 0.2
         T[0] += dt
+        tm = T[0]
         self.weed_ph += dt * 1.6 * PLANT_SPEED_K
+        self.ph_sb += dt * 2.2 * (0.5 + 0.5 * PLANT_SPEED_K)
+        self.ph_pj += dt * 1.9 * (0.5 + 0.5 * PLANT_SPEED_K)
         for s in self.swimmers:
-            s.update(dt)
-        alive = []
-        for fd in FOODS:
-            fd[1] += 24.0 * dt
-            if fd[1] < seabed(fd[0]) - 3 and not fd[2]:
-                alive.append(fd)
-        FOODS[:] = alive
-        if len(FOODS) > 20:
-            FOODS[:] = FOODS[-20:]
-        if random.random() < 0.035:
-            BUBBLES.append([15 + random.randint(0, W - 60), H - 12,
-                            random.randint(1, 2), random.uniform(8, 16)])
+            s.update(dt, tm)
+        # 食物：下落，落底/被吃后移除
+        if len(FOODS) > 0:
+            alive = []
+            for fd in FOODS:
+                fd[1] += 26.0 * dt
+                if fd[2] == 0 and fd[1] < seabed(int(fd[0])) - 3:
+                    alive.append(fd)
+            FOODS[:] = alive
+        # 气泡：上升 + 左右微摆（x 由 draw 按 x0+amp*sin 计算），到顶消散后循环补充
+        if len(BUBBLES) > 0:
+            alive = []
+            for b in BUBBLES:
+                b[1] -= b[3] * dt
+                if b[1] > 4.0:
+                    b[8] = b[0] + b[5] * math.sin(tm * b[6] + b[4])
+                    alive.append(b)
+            BUBBLES[:] = alive
+        nbase = 0
         for b in BUBBLES:
-            b[1] -= b[3] * dt
-        BUBBLES[:] = [b for b in BUBBLES if b[1] > 6]
+            if b[7] == 0:
+                nbase += 1
+        while nbase < BASE_BUB:
+            BUBBLES.append(self._new_bubble(False))
+            nbase += 1
 
+    # ---------- 每帧绘制 ----------
     def draw(self, cv):
-        disp = self.disp
-        fb = self.fb
         dg = _tku is not None and _DIAG[0] < _DIAG_N
         t0 = _tku() if dg else 0
+        fb = self.fb
         if _bg_copy is not None:
             _bg_copy(fb, self.bg, W * H // 2)   # viper 32bit 字拷贝（实测 ~7ms）
         else:
@@ -868,54 +1008,63 @@ class Theme:
         t1 = t0
         t2 = t0
         t3 = t0
+
         if _SPR is not None:
-            # 静态造景：水草（3 帧摆动）→ 海绵宝宝/派大星（2 帧 idle，底边贴海床）
+            # 动态游动光点（黄/青小亮点，上层与中层）
+            for i in range(12):
+                dx = 18 + (i * 67) % 204
+                dy = 12 + (i * 89) % 132
+                b = math.sin(tm * (0.7 + (i % 4) * 0.23) + i * 1.7)
+                if b > 0.50:
+                    cy = (i % 3) == 0
+                    c = C_DOT_C if cy else C_DOT_Y
+                    _px_fb(fb, dx, dy, c)
+                    if b > 0.92:
+                        d = C_DOT_C_D if cy else C_DOT_Y_D
+                        _px_fb(fb, dx + 1, dy, d)
+                        _px_fb(fb, dx - 1, dy, d)
+                        _px_fb(fb, dx, dy + 1, d)
+                        _px_fb(fb, dx, dy - 1, d)
+
+            # 底部造景：水草（3 帧摆动）→ 海绵宝宝/派大星（2 帧 idle，底边贴海床）
             wp = self.weed_ph
-            for i, wd in enumerate(self.weeds):
-                rend = _get_render("weed_1_%d" % (int(wp + wd["o"]) % 3), 1.0, 1.0, 1.0)
+            for wx, wo in self.weeds:
+                rend = _get_render("weed_1_%d" % (int((wp + wo) / TAU * 3) % 3), 1.0, 1.0, 1.0)
                 if rend:
-                    _draw_static(fb, rend, wd["x"])
-            ph2 = int(tm * 1.6) % 2
-            r = _get_render("sb_1_%d" % ph2, 1.0, 1.0, 1.0)
+                    _draw_static(fb, rend, wx, seabed(wx) + 1, False)
+            r = _get_render("sb_1_%d" % (int(self.ph_sb / TAU * 2) % 2), 1.0, 1.0, 1.0)
             if r:
-                _draw_static(fb, r, 92)
-            r = _get_render("pj_1_%d" % ((int(tm * 1.6) + 1) % 2), 1.0, 1.0, 1.0)
+                _draw_static(fb, r, SB_X, seabed(SB_X) + 1, False)
+            r = _get_render("pj_1_%d" % (int(self.ph_pj / TAU * 2) % 2), 1.0, 1.0, 1.0)
             if r:
-                _draw_static(fb, r, 150)
+                _draw_static(fb, r, PJ_X, seabed(PJ_X) + 1, False)
             if dg:
                 t1 = _tku()
-            # 浮游光点动态闪烁（上层水域）
-            for i in range(14):
-                dx = 20 + ((i * 61) % 200)
-                dy = 22 + ((i * 97) % 90)
-                b = math.sin(tm * (0.8 + (i % 5) * 0.17) + i * 1.9)
-                _px_fb(fb, dx, dy, C_JELLY if b > 0.45 else (C_WEED if b > -0.2 else 0))
-            if dg:
-                t2 = _tku()
-            # 游泳层：按 scale 升序 = 远→中→近，全部饱和加色（黑=透明，重叠更亮）
-            self.swimmers.sort(key=_swim_scale)
+
+            # 游泳层：饱和加色（黑=透明，重叠更亮但逐通道封顶 → 无纯白斑）
             for s in self.swimmers:
                 key = s.render_key()
-                kx = s.scale * s.kx()
-                ck = (key, kx, s.scale, s.dim)
+                ck = (key, round(s.s, 2), round(s.s, 2), 1.0)
                 if s._ck != ck:
-                    s._rend = _get_render(key, kx, s.scale, s.dim)
+                    s._rend = _get_render(key, s.s, s.s, 1.0)
                     s._ck = ck
                 if s._rend:
-                    _draw_render(fb, s._rend, s.x, s.y, True)
+                    _draw_render(fb, s._rend, int(s.x + 0.5), int(s.y + 0.5), True)
             if dg:
-                t3 = _tku()
-        # 食物 / 气泡
+                t2 = _tku()
+
+        # 食物 / 气泡（画在最上层）
         for fd in FOODS:
-            fx = int(fd[0]); fy = int(fd[1])
-            if 2 <= fx <= W - 4 and 2 <= fy <= H - 4:
-                _glow_fb(fb, fx, fy, C_FOOD, 0x3922)
+            _food_fb(fb, int(fd[0] + 0.5), int(fd[1] + 0.5))
         for b in BUBBLES:
-            bx = int(b[0]); by = int(b[1])
-            if 2 <= bx <= W - 4 and 2 <= by <= H - 4:
-                _circle_fb(fb, bx, by, int(b[2]), C_BUBBLE)
+            bx = int(b[8] + 0.5)
+            by = int(b[1] + 0.5)
+            if 3 <= bx <= W - 4 and 3 <= by <= H - 4:
+                _circle_fb(fb, bx, by, b[2], C_BUBBLE)
         if dg:
-            t4 = _tku()
+            t3 = _tku()
+
+        disp = self.disp
         if disp is not None:
             disp.show_fast(fb)
         else:
@@ -924,74 +1073,95 @@ class Theme:
             _DIAG[2] += _tkd(t1, t0) / 1000.0
             _DIAG[3] += _tkd(t2, t1) / 1000.0
             _DIAG[4] += _tkd(t3, t2) / 1000.0
-            _DIAG[5] += _tkd(t4, t3) / 1000.0
-            _DIAG[6] += _tkd(_tku(), t4) / 1000.0
+            _DIAG[5] += _tkd(_tku(), t3) / 1000.0
             _DIAG[0] += 1
             if _DIAG[0] == 30:
-                print("[bikini] warm 30f ms/f: upd=%.1f bg=%.1f stat=%.1f swim=%.1f fx=%.1f show=%.1f | add=%s"
-                      % (_DIAG[1], _DIAG[2], _DIAG[3], _DIAG[4], _DIAG[5],
-                         _DIAG[6], _ADD_MODE))
-                _DIAG[1] = _DIAG[2] = _DIAG[3] = _DIAG[4] = _DIAG[5] = _DIAG[6] = 0.0
+                print("[bikini] warm 30f ms/f: upd=%.1f bg=%.1f stat=%.1f swim=%.1f fx+show=%.1f | add=%s"
+                      % (_DIAG[1], _DIAG[2], _DIAG[3], _DIAG[4], _DIAG[5], _ADD_MODE))
+                _DIAG[1] = _DIAG[2] = _DIAG[3] = _DIAG[4] = _DIAG[5] = 0.0
             elif _DIAG[0] == _DIAG_N:
                 n = 90.0
-                print("[bikini] steady 90f ms/f: upd=%.1f bg=%.1f stat=%.1f swim=%.1f fx=%.1f show=%.1f"
-                      % (_DIAG[1] / n, _DIAG[2] / n, _DIAG[3] / n,
-                         _DIAG[4] / n, _DIAG[5] / n, _DIAG[6] / n))
+                print("[bikini] steady 90f ms/f: upd=%.1f bg=%.1f stat=%.1f swim=%.1f fx+show=%.1f"
+                      % (_DIAG[1] / n, _DIAG[2] / n, _DIAG[3] / n, _DIAG[4] / n, _DIAG[5] / n))
 
+    # ---------- 指令 ----------
     def command(self, cmd):
         t = cmd.get("t")
         if t == "feed":
             n_new = 8
             for i in range(n_new):
-                fx = 22 + (W - 44) * (i + 0.5) / n_new + random.randint(-8, 8)
-                if fx < 15:
-                    fx = 15
-                elif fx > W - 30:
-                    fx = W - 30
-                FOODS.append([fx, random.randint(20, 46), 0, -1])
+                fx = 22.0 + (W - 44) * (i + 0.5) / n_new + random.randint(-8, 8)
+                if fx < 16.0:
+                    fx = 16.0
+                elif fx > W - 16.0:
+                    fx = W - 16.0
+                if len(FOODS) < MAX_FOOD:
+                    FOODS.append([fx, float(random.randint(20, 46)), 0, -1])
         elif t == "add":
             kind = cmd.get("kind") or "fish"
-            n_far = sum(1 for s in self.swimmers if s.scale == FAR_K)
-            n_jelly = sum(1 for s in self.swimmers if s.kind == "jelly")
-            n_whale = sum(1 for s in self.swimmers if s.kind == "whale")
+            if len(self.swimmers) >= 12:
+                return
             if kind == "fish":
-                if n_far >= 6 or len(self.swimmers) >= 12:
+                n = 0
+                for s in self.swimmers:
+                    if s.kind == "fish":
+                        n += 1
+                if n >= 5:
                     return
-                kind = random.choice(("fish_a", "fish_b"))
-                self.swimmers.append(Swimmer(kind, random.uniform(50, W - 50),
-                                             random.uniform(40, 100), FAR_K, FAR_DIM,
-                                             random.uniform(8, 13), (36, 108),
-                                             random.uniform(4, 6), random.uniform(0.6, 1.0),
-                                             24, 216, len(self.swimmers)))
+                yb = random.uniform(100.0, 128.0)
+                self._add("fish", random.uniform(40.0, W - 60.0),
+                          random.choice((0.80, 0.85, 0.90)), random.uniform(17.0, 23.0),
+                          22.0, random.uniform(150.0, 190.0), yb, 5.0,
+                          random.uniform(0.65, 0.9), yb - 9.0, yb + 9.0,
+                          random.uniform(7.0, 8.5), random.uniform(0.0, 6.28),
+                          1 if random.random() < 0.5 else -1, True, 3.0)
             elif kind == "jelly":
-                if n_jelly >= 3 or len(self.swimmers) >= 12:
+                n = 0
+                for s in self.swimmers:
+                    if s.kind == "jelly":
+                        n += 1
+                if n >= 3:
                     return
-                self.swimmers.append(Swimmer("jelly", random.uniform(50, W - 50),
-                                             random.uniform(50, 95), 1.0, 0.85,
-                                             random.uniform(5, 8), (44, 102),
-                                             random.uniform(7, 10), random.uniform(0.4, 0.7),
-                                             24, 216, len(self.swimmers)))
+                xa = random.uniform(80.0, 108.0)
+                yb = random.uniform(134.0, 150.0)
+                self._add("jelly", random.uniform(xa, xa + 34.0),
+                          random.choice((0.85, 0.88)), random.uniform(3.4, 5.0),
+                          xa, xa + 36.0, yb, random.uniform(5.0, 7.0),
+                          random.uniform(0.45, 0.6), yb - 8.0, yb + 8.0,
+                          2.6, random.uniform(0.0, 6.28),
+                          1 if random.random() < 0.5 else -1, False, 1.2)
             elif kind == "whale":
-                if n_whale >= 2 or len(self.swimmers) >= 12:
+                n = 0
+                for s in self.swimmers:
+                    if s.kind == "manta":
+                        n += 1
+                if n >= 2:
                     return
-                self.swimmers.append(Swimmer("whale", random.uniform(70, W - 70),
-                                             random.uniform(65, 100), 1.0, 0.85,
-                                             random.uniform(14, 18), (56, 104),
-                                             6, 0.4, 30, 210, len(self.swimmers)))
+                self._add("manta", random.uniform(110.0, 170.0),
+                          random.choice((0.90, 0.95)), random.uniform(11.0, 14.0),
+                          84.0, 196.0, random.uniform(58.0, 64.0), 9.0, 0.33,
+                          46.0, 84.0, 2.0, random.uniform(0.0, 6.28),
+                          1 if random.random() < 0.5 else -1, True, 1.5)
         elif t == "tap":
             # 敲击彩蛋：全员惊吓加速 + 底部气泡爆发
             for s in self.swimmers:
                 s.boost = 1.4
-            bx0 = random.uniform(60, 180)
-            for i in range(14):
-                BUBBLES.append([bx0 + random.uniform(-24, 24), H - 20 - random.uniform(0, 30),
-                                random.randint(1, 2), random.uniform(14, 26)])
+                if s.kind != "jelly":
+                    s.dir = 1 if random.random() < 0.5 else -1
+            bx0 = random.uniform(70.0, 170.0)
+            n_add = 12
+            if len(BUBBLES) + n_add > MAX_BUB:
+                n_add = MAX_BUB - len(BUBBLES)
+            for i in range(n_add):
+                x = bx0 + random.uniform(-26.0, 26.0)
+                if x < 8.0:
+                    x = 8.0
+                elif x > W - 8.0:
+                    x = W - 8.0
+                b = self._new_bubble(True, x)
+                BUBBLES.append(b)
         elif t == "reset":
-            FOODS.clear()
-            BUBBLES.clear()
-            _RENDER_CACHE.clear()
-            self.swimmers = []
-            self._spawn_default()
+            self._init_scene()
 
     def state(self):
         return {"count": len(self.swimmers), "food": len(FOODS),
