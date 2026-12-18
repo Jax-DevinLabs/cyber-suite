@@ -1,0 +1,74 @@
+{
+  "id": "bikini",
+  "name": "比奇堡霓虹缸",
+  "name_en": "Bikini Bottom Neon Tank",
+  "ver": "1.0.0",
+  "author": "cyber-suite",
+  "desc": "比奇堡霓虹线稿缸：纯黑底+程序化浮游光点，远中近三层纵深游泳层（远层小鱼 0.7 缩放调暗、中层水母/鲸鲨 1.0、近层 1.2 大个体），调头镜像带 2 帧压缩过渡；水草摆动、海绵宝宝+派大星站底部 idle；气泡上升；投喂/加鱼/敲击彩蛋互动。精灵为 neon 同格式区段化 bin（w,h,offset,bx,by），烘焙画布 240×240 中心锚点。",
+  "tags": [
+    "霓虹",
+    "比奇堡"
+  ],
+  "params": [
+    {
+      "k": "fishSpeed",
+      "label": "鱼游动速度",
+      "type": "int",
+      "min": 20,
+      "max": 300,
+      "def": 100,
+      "unit": "%"
+    },
+    {
+      "k": "plantSpeed",
+      "label": "水草摆动速度",
+      "type": "int",
+      "min": 10,
+      "max": 300,
+      "def": 100,
+      "unit": "%"
+    }
+  ],
+  "actions": [
+    {
+      "k": "feed",
+      "label": "投喂 🍤",
+      "style": "primary"
+    },
+    {
+      "k": "add",
+      "label": "🐠 小鱼",
+      "args": {
+        "kind": "fish"
+      }
+    },
+    {
+      "k": "add",
+      "label": "🪼 水母",
+      "args": {
+        "kind": "jelly"
+      }
+    },
+    {
+      "k": "add",
+      "label": "🐋 鲸鲨",
+      "args": {
+        "kind": "whale"
+      }
+    },
+    {
+      "k": "tap",
+      "label": "👆 敲击彩蛋"
+    },
+    {
+      "k": "reset",
+      "label": "重置生物",
+      "style": "danger"
+    }
+  ],
+  "events": [],
+  "preview": {
+    "accent": "#f5d63c",
+    "bg": "#000000"
+  }
+}
