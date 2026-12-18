@@ -382,7 +382,6 @@ C_SEABED = rgb(42, 28, 14)        # 极暗海床线（只作底边参照，不�
 
 # ---- 场景布局常量（对齐矢量版；blob 底边/中心贴海床线）----
 GROUND_Y = 228.0                  # 海床线基准（脚底/水草根部贴此线）
-SB_X, PJ_X = 62, 110              # 海绵宝宝 / 派大星 x
 SB_S, PJ_S = 1.0, 1.0
 WEED_X0, WEED_X1 = 185, 218       # 两丛海草 x（根部贴海床）
 WEED_S = 1.0
@@ -391,13 +390,13 @@ DIR_EPS = 1.2                     # |vx| 超过此值才更新朝向（迟滞，
 # 生物 → (帧数, 有无镜像)；frame = int(phase / TAU * N) % N
 # AI 序列帧朝向已烘进素材（鲸鲨翻滚是固定右朝向的 3D 动画），不做镜像，
 # 否则会破坏翻滚观感；只用巡游位置表现 motion。fish 仍是老镜像素材。
-FRAMES = {"manta": 24, "puffer": 24, "fish": 4, "jelly": 24}
+FRAMES = {"manta": 24, "puffer": 24, "fish": 24, "jelly": 24}
 MIRROR = {"manta": False, "fish": True, "puffer": False, "jelly": False}
-# 站位角色（海绵宝宝/派大星）：AI 序列帧帧数（bin key = ai_sb_<0..11> / ai_pj_<0..11>）
-STAND_FRAMES = {"sb": 12, "pj": 12}
-# kind → AI 序列帧 key 前缀；不在表内则走老的 "<kind>_<dir>_<frame>" 契约
-AI_PREFIX = {"manta": "ai_whale", "jelly": "ai_jelly", "puffer": "ai_puffer"}
-AI_KINDS = ("manta", "jelly", "puffer")
+# AI 序列帧 key 前缀；不在表内则走老的 "<kind>_<dir>_<frame>" 契约
+AI_PREFIX = {"manta": "ai_whale", "jelly": "ai_jelly", "puffer": "ai_puffer", "fish": "ai_fish"}
+AI_KINDS = ("manta", "jelly", "puffer", "fish")
+# AI 帧里需要朝向镜像的种类：dirn<0 时用 <镜像前缀>_<fi>（小鱼反向 = 左右翻转帧）
+AI_MIRROR = {"fish": "ai_fishm"}
 
 T = [0.0]
 FOODS = []        # [x, y, eaten, claim_idx]
@@ -757,11 +756,13 @@ class Critter:
             self.dirn = -1
 
     def render_key(self):
-        # phase → frame；AI 序列帧朝向烘进素材，不做镜像
+        # phase → frame；AI 帧朝向烘进素材，需要镜像的种类按 dirn 切换正/镜像帧
         n = FRAMES.get(self.kind, 4)
         fi = int(self.ph / TAU * n) % n
         pre = AI_PREFIX.get(self.kind)
         if pre is not None:
+            if self.dirn < 0 and self.kind in AI_MIRROR:
+                return "%s_%d" % (AI_MIRROR[self.kind], fi)
             return "%s_%d" % (pre, fi)
         d = self.dirn if MIRROR.get(self.kind, False) else 1
         return "%s_%d_%d" % (self.kind, d, fi)
@@ -832,8 +833,6 @@ class Theme:
         self.swimmers = []
         self._nid = 0
         self.weed_ph = 0.0
-        self.ph_sb = 0.0
-        self.ph_pj = 0.0
         self._spawn_default()
         # 初始气泡：均匀散布在上升路径上，入场即有连续气泡流
         for i in range(BASE_BUB):
@@ -917,24 +916,23 @@ class Theme:
     def _spawn_default(self):
         # 上层：AI 鲸鲨 3D 翻滚（24 帧，x84~196 y50~84 缓巡游；不镜像/不追食）
         # freq=1.0 → 6.28s 一轮完整翻滚，5s 抓帧间隔取到不同姿态
-        self._add("manta", 150.0, 1.0, 13.0, 84.0, 196.0, 68.0, 8.0, 0.33,
+        # s=0.5：老板拍板缩小两倍（原 1.0 太大）
+        self._add("manta", 150.0, 0.5, 13.0, 84.0, 196.0, 68.0, 8.0, 0.33,
                   50.0, 84.0, 1.0, 0.4, -1, False, 1.5)
-        # 中层：AI 河豚旋转（24 帧，x104~152 y85~115）
+        # 中层：AI 河豚呼吸（24 帧，x104~152 y85~115）
         self._add("puffer", 128.0, 1.0, 8.5, 104.0, 152.0, 100.0, 8.0, 0.50,
                   85.0, 115.0, 2.0, 1.1, 1, False, 2.6)
-        # 青色小鱼 ×3（中层/下层穿梭；各自车道错开；唯一保留 feed 追食的生物）
-        self._add("fish", 60.0, 0.90, 22.0, 24.0, 170.0, 112.0, 5.0, 0.80,
+        # AI 绿色小鱼 ×3（中层/下层穿梭；各自车道错开；唯一保留 feed 追食的生物）
+        self._add("fish", 60.0, 1.0, 22.0, 24.0, 170.0, 112.0, 5.0, 0.80,
                   104.0, 124.0, 7.5, 0.3, 1, True, 3.0)
-        self._add("fish", 62.0, 0.85, 17.0, 20.0, 96.0, 130.0, 4.0, 0.70,
+        self._add("fish", 62.0, 1.0, 17.0, 20.0, 96.0, 130.0, 4.0, 0.70,
                   123.0, 136.0, 8.2, 2.4, -1, True, 3.0)
-        self._add("fish", 186.0, 0.80, 19.0, 165.0, 212.0, 110.0, 4.0, 0.90,
+        self._add("fish", 186.0, 1.0, 19.0, 165.0, 212.0, 110.0, 4.0, 0.90,
                   103.0, 117.0, 7.0, 4.1, -1, True, 3.0)
-        # 中下层：AI 紫色水母 ×2（24 帧脉动，y130~165 缓慢漂浮，不镜像/不追食）
-        # 素材原始实心紫色块 130×110 会盖住小鱼/河豚，按现有缓存机制缩到 0.55
-        # （≈70×60，接近矢量版观感），setup 已预热该变体。
-        self._add("jelly", 74.0, 0.55, 4.0, 56.0, 100.0, 142.0, 6.0, 0.55,
+        # 中下层：AI 粉色水母 ×2（24 帧脉动，y130~165 缓慢漂浮，不镜像/不追食）
+        self._add("jelly", 74.0, 1.0, 4.0, 56.0, 100.0, 142.0, 6.0, 0.55,
                   132.0, 154.0, 2.0, 0.0, 1, False, 1.2)
-        self._add("jelly", 182.0, 0.55, 3.4, 152.0, 208.0, 158.0, 6.0, 0.45,
+        self._add("jelly", 182.0, 1.0, 3.4, 152.0, 208.0, 158.0, 6.0, 0.45,
                   146.0, 165.0, 1.8, 1.7, -1, False, 1.2)
 
     def _prewarm(self):
@@ -942,25 +940,18 @@ class Theme:
         if _SPR is None:
             return
         try:
-            # 静态造景（含 span 扫描，首帧不卡）；sb/pj 已换 AI 序列帧
-            # （无缩放分支 = 独立 bytearray 拷贝，预热后绘制期零开销）
-            for pre, n in STAND_FRAMES.items():
-                for ph in range(n):
-                    _get_render("ai_%s_%d" % (pre, ph), 1.0, 1.0, 1.0)
+            # 静态造景（含 span 扫描，首帧不卡）
             for key in ("weed_1_0", "weed_1_1", "weed_1_2"):
                 _get_render(key, 1.0, 1.0, 1.0)
-            # AI 序列帧全部 72 帧（鲸鲨/河豚 s=1.0 直接引用 bin 区段，只做 span
-            # 扫描；水母 s=0.55 走烘焙缓存预缩，避免绘制期尖峰）
+            # AI 序列帧全量（纯水族馆：鲸鲨 s=0.5 预缩，其余 s=1.0 直接引用
+            # 独立 bytearray 区段；小鱼正/镜像两套）
             for ph in range(24):
-                _get_render("ai_whale_%d" % ph, 1.0, 1.0, 1.0)
+                _get_render("ai_whale_%d" % ph, 0.5, 0.5, 1.0)
                 _get_render("ai_puffer_%d" % ph, 1.0, 1.0, 1.0)
-                _get_render("ai_jelly_%d" % ph, 0.55, 0.55, 1.0)
-            # 小鱼：默认 0.80/0.85/0.90 ± 与 add 的离散档位（老镜像素材）
-            for k in (0.80, 0.81, 0.82, 0.83, 0.84, 0.85,
-                      0.86, 0.87, 0.88, 0.89, 0.90):
-                for d in (1, -1):
-                    for ph in range(4):
-                        _get_render("fish_%d_%d" % (d, ph), k, k, 1.0)
+                _get_render("ai_jelly_%d" % ph, 1.0, 1.0, 1.0)
+                _get_render("ai_fish_%d" % ph, 1.0, 1.0, 1.0)
+                _get_render("ai_fishm_%d" % ph, 1.0, 1.0, 1.0)
+            # 小鱼：AI 帧已在上面全量预热（正/镜像 × 24），无逐档缩放变体
         except Exception:
             pass
 
@@ -1001,8 +992,6 @@ class Theme:
         T[0] += dt
         tm = T[0]
         self.weed_ph += dt * 1.6 * PLANT_SPEED_K
-        self.ph_sb += dt * 2.2 * (0.5 + 0.5 * PLANT_SPEED_K)
-        self.ph_pj += dt * 1.9 * (0.5 + 0.5 * PLANT_SPEED_K)
         for s in self.swimmers:
             s.update(dt, tm)
         # 食物：下落，落底/被吃后移除
@@ -1061,20 +1050,12 @@ class Theme:
                         _px_fb(fb, dx, dy + 1, d)
                         _px_fb(fb, dx, dy - 1, d)
 
-            # 底部造景：水草（3 帧摆动）→ 海绵宝宝/派大星（2 帧 idle，底边贴海床）
+            # 底部造景：水草（3 帧摆动）；纯水族馆，站位角色已移除（老板拍板）
             wp = self.weed_ph
             for wx, wo in self.weeds:
                 rend = _get_render("weed_1_%d" % (int((wp + wo) / TAU * 3) % 3), 1.0, 1.0, 1.0)
                 if rend:
                     _draw_static(fb, rend, wx, seabed(wx) + 1, False)
-            # 海绵宝宝/派大星：AI 序列帧（ax 已烘成水平居中，复用 _draw_static
-            # 的居中/贴海床语义，只换 key）
-            r = _get_render("ai_sb_%d" % (int(self.ph_sb / TAU * STAND_FRAMES["sb"]) % STAND_FRAMES["sb"]), 1.0, 1.0, 1.0)
-            if r:
-                _draw_static(fb, r, SB_X, seabed(SB_X) + 1, False)
-            r = _get_render("ai_pj_%d" % (int(self.ph_pj / TAU * STAND_FRAMES["pj"]) % STAND_FRAMES["pj"]), 1.0, 1.0, 1.0)
-            if r:
-                _draw_static(fb, r, PJ_X, seabed(PJ_X) + 1, False)
             if dg:
                 t1 = _tku()
 
