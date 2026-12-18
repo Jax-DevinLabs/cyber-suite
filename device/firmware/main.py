@@ -259,7 +259,9 @@ def run_theme(cv, disp, bridge, root, tid, saved, fps=FPS):
         # 老板看到的就是"切到万圣节，过一会自己变回默认主题"。
         # 这里改成：这一帧出错就跳过（并限流打印），主题继续跑，绝不自动换主题。
         try:
+            _t1 = time.ticks_ms()
             theme.update(dt)
+            _t_upd = time.ticks_diff(time.ticks_ms(), _t1)
 
             # ---- 3. 绘制 ----
             # custom_show（neon）自管推屏，不需要 cv.buf；
@@ -291,8 +293,10 @@ def run_theme(cv, disp, bridge, root, tid, saved, fps=FPS):
                 raise
 
         # ---- 4. 刷屏（主题可声明自己推屏）----
+        _t2 = time.ticks_ms()
         if not getattr(theme, "custom_show", False):
             disp.show(cv.buf)
+        _t_show = time.ticks_diff(time.ticks_ms(), _t2)
         if frame == 0:
             # 第一帧完整推完再开背光：避免开机/切主题时把 ST7789 显存里的
             # 随机数据（雪花）显示出来。display.__init__ 里背光是关的。
@@ -322,10 +326,12 @@ def run_theme(cv, disp, bridge, root, tid, saved, fps=FPS):
                 _DISPM2.MIRROR_ENABLED = False
         # 网络层任何意外都不能把主题带走（bridge.loop 里有一堆 socket 操作，
         # 一旦抛出来就会冲出主循环 → 回退默认主题，老板看到的就是"自己乱切"）
+        _t3 = time.ticks_ms()
         try:
             bridge.loop(t0)
         except Exception as e:
             print("[http] loop err", repr(e))
+        _t_br = time.ticks_diff(time.ticks_ms(), _t3)
         frame += 1
 
         # ---- 5. 帧率对齐 ----
@@ -335,7 +341,7 @@ def run_theme(cv, disp, bridge, root, tid, saved, fps=FPS):
         except Exception:
             pass
         if frame % 30 == 0:
-            print("[fps] %dms/frame" % cost)
+            print("[fps] %dms/frame (upd=%d show=%d bridge=%d)" % (cost, _t_upd, _t_show, _t_br))
         if cost < period:
             time.sleep_ms(period - cost)
 

@@ -821,6 +821,13 @@ class Theme:
             _DIAG[i] = 0.0
         _DIAG[0] = 0
         gc.collect()
+        # ---- GC 卡顿修复（2026.12.18 实测定位）----
+        # 本主题稳态每帧仍分配 ~8-11KB（MicroPython 浮点数/字符串/元组都是堆对象），
+        # 默认策略下几乎每帧都触发一次自动 GC；GC 是全堆 mark-sweep，扫描 PSRAM 里
+        # 2.4MB bin + 几百个缓存对象 ≈ 125ms/次 → 表现为整缸 6fps 的持续性卡顿
+        # （探针实测：gc.disable 后 upd 131ms -> 4ms）。gc.collect() 后抬高阈值：
+        # 攒够 2MB 分配量才再触发一次（约 3-4 分钟一次，代价比每帧卡 125ms 低两个数量级）。
+        gc.threshold(2000000)
 
     def teardown(self):
         FOODS.clear()
@@ -833,6 +840,7 @@ class Theme:
         self.swimmers = []
         self._nid = 0
         self.weed_ph = 0.0
+        self._last_tick = None
         self._spawn_default()
         # 初始气泡：均匀散布在上升路径上，入场即有连续气泡流
         for i in range(BASE_BUB):
@@ -919,8 +927,8 @@ class Theme:
         # s=0.5：老板拍板缩小两倍（原 1.0 太大）
         self._add("manta", 150.0, 0.5, 13.0, 84.0, 196.0, 68.0, 8.0, 0.33,
                   50.0, 84.0, 1.0, 0.4, -1, False, 1.5)
-        # 中层：AI 河豚呼吸（48 帧，x104~152 y85~115）；s=0.7 整体缩小（老板拍板）
-        self._add("puffer", 128.0, 0.7, 8.5, 104.0, 152.0, 100.0, 8.0, 0.50,
+        # 中层：AI 河豚呼吸（48 帧，x104~152 y85~115）；s=0.6 再缩小（老板拍板）
+        self._add("puffer", 128.0, 0.6, 8.5, 104.0, 152.0, 100.0, 8.0, 0.50,
                   85.0, 115.0, 2.0, 1.1, 1, False, 2.6)
         # AI 绿色小鱼 ×3（s=0.7 缩小；中层/下层穿梭；唯一保留 feed 追食的生物）
         self._add("fish", 60.0, 0.7, 22.0, 24.0, 170.0, 112.0, 5.0, 0.80,
@@ -929,10 +937,10 @@ class Theme:
                   123.0, 136.0, 8.2, 2.4, -1, True, 3.0)
         self._add("fish", 186.0, 0.7, 19.0, 165.0, 212.0, 110.0, 4.0, 0.90,
                   103.0, 117.0, 7.0, 4.1, -1, True, 3.0)
-        # 中下层：AI 粉色水母 ×2（48 帧脉动；s=0.7 缩小）
-        self._add("jelly", 74.0, 0.7, 4.0, 56.0, 100.0, 142.0, 6.0, 0.55,
+        # 中下层：AI 粉色水母 ×2（48 帧脉动；s=0.55 再缩小，老板拍板）
+        self._add("jelly", 74.0, 0.55, 4.0, 56.0, 100.0, 142.0, 6.0, 0.55,
                   132.0, 154.0, 2.0, 0.0, 1, False, 1.2)
-        self._add("jelly", 182.0, 0.7, 3.4, 152.0, 208.0, 158.0, 6.0, 0.45,
+        self._add("jelly", 182.0, 0.55, 3.4, 152.0, 208.0, 158.0, 6.0, 0.45,
                   146.0, 165.0, 1.8, 1.7, -1, False, 1.2)
 
     def _prewarm(self):
@@ -943,12 +951,12 @@ class Theme:
             # 静态造景（含 span 扫描，首帧不卡）
             for key in ("weed_1_0", "weed_1_1", "weed_1_2"):
                 _get_render(key, 1.0, 1.0, 1.0)
-            # AI 序列帧全量预热：鲸鲨 s=0.5、水母/河豚 s=0.7（scaled 分支烘焙），
-            # 小鱼 s=0.7 正/镜像两套；48 帧版 = 步进减半（老板反馈卡顿）
+            # AI 序列帧全量预热：鲸鲨 s=0.5、河豚 s=0.6、水母 s=0.55（scaled 分支
+            # 烘焙），小鱼 s=0.7 正/镜像两套；48 帧版 = 步进减半
             for ph in range(48):
                 _get_render("ai_whale_%d" % ph, 0.5, 0.5, 1.0)
-                _get_render("ai_puffer_%d" % ph, 0.7, 0.7, 1.0)
-                _get_render("ai_jelly_%d" % ph, 0.7, 0.7, 1.0)
+                _get_render("ai_puffer_%d" % ph, 0.6, 0.6, 1.0)
+                _get_render("ai_jelly_%d" % ph, 0.55, 0.55, 1.0)
                 _get_render("ai_fish_%d" % ph, 0.7, 0.7, 1.0)
                 _get_render("ai_fishm_%d" % ph, 0.7, 0.7, 1.0)
             # 小鱼：AI 帧已在上面全量预热（正/镜像 × 24），无逐档缩放变体
@@ -976,12 +984,7 @@ class Theme:
 
     # ---------- 每帧逻辑 ----------
     def update(self, dt):
-        if _tku is None or _DIAG[0] >= _DIAG_N:
-            self._update(dt)
-            return
-        t0 = _tku()
         self._update(dt)
-        _DIAG[1] += _tkd(_tku(), t0) / 1000.0
 
     def _update(self, dt):
         dt = dt * 0.001
