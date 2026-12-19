@@ -38,8 +38,6 @@ class Theme:
     def __init__(self, api):
         self.api = api
         self.cv = api.cv
-        self.bg = None
-        self.burner = None
         self.t = 0.0
         self.sticks = []
         self.ripple = 0.0
@@ -52,30 +50,20 @@ class Theme:
         self.ripple = 0.0
         self.boost = 0.0
         self.speed = max(0.0, min(4.0, float(cfg.get("burnSpeed", 100) or 100))) / 100.0
-        self.bg = None
-        self.burner = None
+        self.static = None      # 预合成整帧（佛+炉），draw 一次整片拷贝
         try:
-            import json
             _d = __file__.replace("\\", "/").rsplit("/", 1)[0]
             if _d and not _d.startswith("/") and ":" not in _d[:3]:
                 _d = "/" + _d
-            _sz = json.load(open(_d + "/sizes.json"))
-            fw, fh = _sz["buddha"]
-            _fb = bytearray(fw * fh * 2)
-            _ff = open(_d + "/buddha.bin", "rb")
-            _nf = _ff.readinto(_fb); _ff.close()
-            if _nf == fw * fh * 2:
-                self.bg = (_fb, fw, fh)
-            bw, bh = _sz["burner"]
-            _b2 = bytearray(bw * bh * 2)
-            _f2 = open(_d + "/burner.bin", "rb")
-            _n2 = _f2.readinto(_b2); _f2.close()
-            if _n2 == bw * bh * 2:
-                self.burner = (_b2, bw, bh)
+            _sf = bytearray(FRAME)
+            _f = open(_d + "/static.bin", "rb")
+            _n = _f.readinto(_sf); _f.close()
+            if _n == FRAME:
+                self.static = _sf
         except Exception:
             pass
-        if self.bg is None or self.burner is None:
-            print("[shrine] layer bins missing -> vector fallback")
+        if self.static is None:
+            print("[shrine] static frame missing -> blank fallback")
         self.sticks = []
         for i in range(3):
             self._add_stick(SLOTS[i], 8.0 + i * 1.5)
@@ -128,44 +116,24 @@ class Theme:
         fb[i + 1] = c & 0xFF
 
     def _put_black(self, fb, x, y, c):
-        """只在佛陀精灵的黑区写像素（佛光粒子，主体字节不动）。"""
+        """只在合成静态帧的黑区写像素（佛光粒子，主体字节不动）。"""
         xi = int(x); yi = int(y)
         if xi < 0 or xi >= W or yi < 0 or yi >= H:
             return
-        b, fw, fh = self.bg
-        sx, sy = xi - FX, yi - FY
         i = (yi * W + xi) * 2
-        if 0 <= sx < fw and 0 <= sy < fh:
-            j = (sy * fw + sx) * 2
-            if b[j] or b[j + 1]:
-                return
+        if self.static[i] or self.static[i + 1]:
+            return
         fb[i] = c >> 8
         fb[i + 1] = c & 0xFF
 
     def draw(self, cv):
         fb = cv.buf
-        if self.bg is None or self.burner is None:
+        if self.static is None:
             cv.clear(0)
             return
-        # 层0：黑底
-        for i in range(0, FRAME, 2):
-            fb[i] = 0; fb[i + 1] = 0
-        # 层1：佛陀全身像 1:1 blit（黑=透明）
-        b, fw, fh = self.bg
-        for y in range(fh):
-            sy = FY + y
-            if sy < 0 or sy >= H:
-                continue
-            row = y * fw * 2
-            for x in range(fw):
-                sx = FX + x
-                if sx < 0 or sx >= W:
-                    continue
-                i = row + x * 2
-                if b[i] or b[i + 1]:
-                    d = (sy * W + sx) * 2
-                    fb[d] = b[i]; fb[d + 1] = b[i + 1]
-        # 佛光粒子（只在佛陀层黑区）
+        # 佛+炉预合成整帧，一次整片拷贝（无需 Python 逐像素 blit）
+        fb[:] = self.static
+        # 佛光粒子（只在静态帧黑区）
         s = math.sin(self.t * 0.9 * self.speed)
         if s > 0.2:
             for i in range(18):
@@ -173,23 +141,7 @@ class Theme:
                 self._put_black(fb, 120 + math.cos(a) * 56, 88 + math.sin(a) * 56, C_HALO)
         for p in self.part:
             self._put_black(fb, p[0], p[1], C_HALO if p[2] > 0.55 else C_SMOKE_D)
-        # 层2：香炉前景 1:1 blit（黑=透明）
-        burn, bw, bh = self.burner
-        for y in range(bh):
-            sy = BY + y
-            if sy < 0 or sy >= H:
-                continue
-            row = y * bw * 2
-            for x in range(bw):
-                sx = BX + x
-                if sx < 0 or sx >= W:
-                    continue
-                i = row + x * 2
-                if burn[i] or burn[i + 1]:
-                    d = (sy * W + sx) * 2
-                    fb[d] = burn[i]
-                    fb[d + 1] = burn[i + 1]
-        # 层3：香
+        # 层3：香（香炉已合成进 static）
         for st in self.sticks:
             x, length = st[0], st[1]
             top = BURN_Y - length
@@ -226,6 +178,5 @@ class Theme:
             self.boost = 0.0
 
     def state(self):
-        return {"theme": "dunhuang_shrine", "bg": 1 if self.bg is not None else 0,
-                "burner": 1 if self.burner is not None else 0,
+        return {"theme": "dunhuang_shrine", "static": 1 if self.static is not None else 0,
                 "sticks": len(self.sticks)}

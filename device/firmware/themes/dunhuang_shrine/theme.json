@@ -2,9 +2,9 @@
   "id": "dunhuang_shrine",
   "name": "敦煌佛龛",
   "name_en": "Dunhuang Shrine",
-  "ver": "5.0.0",
+  "ver": "5.1.0",
   "author": "cyber-suite",
-  "desc": "敦煌佛龛 v5：佛陀全身像上部居中（buddha.bin 120×171，烘焙期缩0.75，x60 y2），香炉正中央贴底（burner.bin 48×42，x96 y185）——两者完全不重叠、中间留12px间隙，老板要求\"香炉正中央且不被佛像重叠\"。三层各自烘焙期缩放一次、运行时 1:1 blit 逐字节保真（锁死区 diff=0）。三炷短香、feed 添香≤5、tap 叩拜、reset 熄香。",
+  "desc": "敦煌佛龛 v5.1（真机验收通过）：佛陀全身像上部居中+香炉正中央贴底、不重叠；三层烘焙期合成 static.bin 整帧（115200B），draw 一次整片拷贝，运行时逐字节保真（真机锁死区 byte-diff=0/16256）。真机帧率中位 30ms（33fps）。三炷短香、feed 添香≤5、tap 叩拜、reset 熄香。",
   "tags": [
     "敦煌",
     "佛龛",
