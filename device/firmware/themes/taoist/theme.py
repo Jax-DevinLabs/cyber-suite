@@ -42,12 +42,14 @@ class Theme:
         self.sticks = []
         self.ripple = 0.0
         self.boost = 0.0
+        self.bless = 0.0
         self.speed = 1.0
 
     def setup(self, cfg):
         self.t = 0.0
         self.ripple = 0.0
         self.boost = 0.0
+        self.bless = 0.0
         self.speed = max(0.0, min(4.0, float(cfg.get("burnSpeed", 100) or 100))) / 100.0
         self.static = None      # 预合成整帧（佛+炉），draw 一次整片拷贝
         self.halo = None        # 8 帧佛光呼吸整帧（C 方案顶部光柱+背光）
@@ -104,7 +106,9 @@ class Theme:
         if self.ripple > 0.0:
             self.ripple -= dt * 0.9
         if self.boost > 0.0:
-            self.boost -= dt * 1.2
+            self.boost -= dt * 0.5
+        if self.bless > 0.0:
+            self.bless -= dt * 0.45
 
     def _put_dyn(self, fb, x, y, c):
         xi = int(x); yi = int(y)
@@ -159,22 +163,41 @@ class Theme:
             for i in range(16):
                 a = i * TWO_PI / 16.0
                 self._put_dyn(fb, 120 + math.cos(a) * r, BURN_Y + math.sin(a) * r * 0.4, C_GOLD)
+        # 祈福：太上老君周围金色光点扩散上升（控制台「祈福」按钮）
+        if self.bless > 0.0:
+            import math as _m
+            n = int(self.bless * 24.0)
+            for i in range(n):
+                a = i * 2.39996 + self.t * 0.6   # 黄金角螺旋分布
+                rad = 20.0 + (1.0 - self.bless) * 70.0 + (i % 3) * 6.0
+                bx = 120 + _m.cos(a) * rad
+                by = 92 + _m.sin(a) * rad * 0.85 - (1.0 - self.bless) * 20.0
+                xi = int(bx); yi = int(by)
+                if 0 <= xi < W and 0 <= yi < H:
+                    j = (yi * W + xi) * 2
+                    if not (fb[j] or fb[j + 1]):
+                        fb[j] = C_GOLD >> 8; fb[j + 1] = C_GOLD & 0xFF
 
     def command(self, cmd):
         t = cmd.get("t")
-        if t == "feed":
+        # 烧香（兼容 feed / incense）：添一炷香、香火转旺
+        if t in ("feed", "incense"):
             if len(self.sticks) >= 5:
                 self.sticks.pop(0)
             free = [s for s in SLOTS if s not in [st[0] for st in self.sticks]]
             x = free[0] if free else SLOTS[len(self.sticks) % 3]
             self._add_stick(x, 18.0 + random.uniform(0, 4))
-        elif t == "tap":
+            self.boost = 2.0
+        # 祈福（兼容 tap / bless）：金色光点扩散 + 香火旺
+        elif t in ("tap", "bless"):
             self.ripple = 1.0
-            self.boost = 1.5
+            self.bless = 1.0
+            self.boost = 2.0
         elif t == "reset":
             self.sticks = []
             self.ripple = 0.0
             self.boost = 0.0
+            self.bless = 0.0
 
     def state(self):
         return {"theme": "taoist", "static": 1 if self.static is not None else 0,

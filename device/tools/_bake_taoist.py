@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """_bake_shrine_layers.py —— 敦煌佛龛分层烘焙 v5。
-层1 佛陀：taoist_lv_240.png → bbox 裁剪 → 烘焙期缩 0.75 → buddha.bin（上移摆放）
-层2 香炉：taoist_censer_240.png → bbox 裁剪 → 烘焙期缩到 48px → burner.bin（居中贴底）
+层1 佛陀：taoist_laojun_240.png → bbox 裁剪 → 烘焙期缩 0.75 → buddha.bin（上移摆放）
+层2 香炉：censer_square_240.png → bbox 裁剪 → 烘焙期缩到 48px → burner.bin（居中贴底）
 层3 香/烟/涟漪：程序化，只在香炉炉口上方动态区。
 关键：缩放只在烘焙期做一次，运行时 1:1 blit，屏幕字节 == bin 字节（保真）。
 构图：佛全身像上部居中（bbox 120×171，x60 y2），香炉 48×42 正中央贴底（x96 y185），
@@ -53,10 +53,10 @@ def bake_sprite(src, out_name, scale=None, target_w=None):
 
 
 def main():
-    bw, bh = bake_sprite(os.path.join(BASE, "taoist_lv_240.png"), "buddha.bin", scale=BUDDHA_SCALE)
-    rw, rh = bake_sprite(os.path.join(BASE, "taoist_censer_240.png"), "burner.bin", target_w=BURNER_W)
+    bw, bh = bake_sprite(os.path.join(BASE, "taoist_laojun_240.png"), "buddha.bin", scale=BUDDHA_SCALE)
+    rw, rh = bake_sprite(os.path.join(BASE, "censer_square_240.png"), "burner.bin", target_w=BURNER_W)
     # 炉口在香炉精灵内的 y：原 240 画布炉口 y≈99，按裁剪+缩放比例换算
-    orig = Image.open(os.path.join(BASE, "taoist_censer_240.png")).convert("RGB")
+    orig = Image.open(os.path.join(BASE, "censer_square_240.png")).convert("RGB")
     p = orig.load()
     xs = []; ys = []
     for y in range(H):

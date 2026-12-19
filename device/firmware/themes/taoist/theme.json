@@ -1,19 +1,46 @@
 {
   "id": "taoist",
-  "name": "道教仙人",
-  "name_en": "Taoist Immortal",
+  "name": "太上老君",
+  "name_en": "Tai Shang Lao Jun",
   "ver": "1.0.0",
   "author": "cyber-suite",
-  "desc": "吕洞宾全身像（永乐宫壁画画风：青绿赭石金线）+ 道教八卦纹三足炉（太极图/云雷纹，无佛教元素）。复用敦煌佛龛保真管线：两层烘焙期缩放、运行时整帧1:1拷贝，贴身微光8帧呼吸，红香常驻+灰烟。",
-  "tags": ["道教", "吕洞宾", "壁画", "母版复刻"],
+  "desc": "太上老君全身像（永乐宫壁画画风：八卦火焰背光、红金道袍、青牛）+ 道教八卦纹方炉（太极徽记，零佛教元素）。复用敦煌佛龛保真管线：两层烘焙期缩放、运行时整帧1:1拷贝，贴身微光8帧呼吸，红香常驻+灰烟。控制台互动：烧香（添香+香火旺）、祈福（金色光点扩散上升）。",
+  "tags": [
+    "道教",
+    "吕洞宾",
+    "壁画",
+    "母版复刻"
+  ],
   "params": [
-    {"k": "burnSpeed", "label": "燃香速度", "type": "int", "min": 0, "max": 400, "def": 100, "unit": "%"}
+    {
+      "k": "burnSpeed",
+      "label": "燃香速度",
+      "type": "int",
+      "min": 0,
+      "max": 400,
+      "def": 100,
+      "unit": "%"
+    }
   ],
   "actions": [
-    {"k": "feed", "label": "添香", "style": "primary"},
-    {"k": "tap", "label": "叩拜"},
-    {"k": "reset", "label": "熄香", "style": "danger"}
+    {
+      "k": "incense",
+      "label": "烧香",
+      "style": "primary"
+    },
+    {
+      "k": "bless",
+      "label": "祈福"
+    },
+    {
+      "k": "reset",
+      "label": "熄香",
+      "style": "danger"
+    }
   ],
   "events": [],
-  "preview": {"accent": "#3a7d8c", "bg": "#000000"}
+  "preview": {
+    "accent": "#3a7d8c",
+    "bg": "#000000"
+  }
 }
