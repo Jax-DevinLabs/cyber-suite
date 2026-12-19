@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
-"""_verify_shrine_layers.py —— 分层佛龛逐像素验收。
-判据：佛陀层非黑像素、香炉层非黑像素（在其摆放矩形内）渲染后逐字节 == bin；
-动态区 (96,140)-(144,178) 允许香/烟覆盖；佛陀层黑区允许佛光粒子。"""
+"""_verify_shrine_layers.py —— 佛龛 v5 两精灵逐像素验收。
+判据：佛陀精灵、香炉精灵各自非黑像素在屏幕落点处逐字节 == bin；动态区允许香/烟覆盖。"""
 import os, sys
 from PIL import Image
 
@@ -9,31 +8,31 @@ ROOT = r"D:/projeck_work/cyber-suite/device"
 D = ROOT + "/firmware/themes/dunhuang_shrine"
 sys.path.insert(0, ROOT); sys.path.insert(0, ROOT + "/firmware")
 W = H = 240
-BG = open(D + "/bg.bin", "rb").read()
+BUD = open(D + "/buddha.bin", "rb").read()
 BURN = open(D + "/burner.bin", "rb").read()
+FW, FH = 120, 171
+FX, FY = 60, 2
 BW, BH = 48, 42
-BX, BY = 176, 196
-DX0, DY0, DX1, DY1 = 182, 178, 218, 208
+BX, BY = 96, 185
+DX0, DY0, DX1, DY1 = 90, 165, 150, 200
 
 
 def check(fb, tag):
     diff = total = 0
-    for i in range(0, len(BG), 2):
-        p = i // 2; x, y = p % W, p // W
-        covered = (BX <= x < BX + BW and BY <= y < BY + BH)  # 香炉前景覆盖区
-        if (BG[i] or BG[i + 1]) and not covered and not (DX0 <= x <= DX1 and DY0 <= y <= DY1):
-            total += 1
-            if fb[i] != BG[i] or fb[i + 1] != BG[i + 1]:
-                diff += 1
-    # 香炉层：摆放矩形内、非黑、且不在动态区
-    for y in range(BH):
-        for x in range(BW):
-            i = (y * BW + x) * 2
-            sx, sy = BX + x, BY + y
-            if (BURN[i] or BURN[i + 1]) and not (DX0 <= sx <= DX1 and DY0 <= sy <= DY1):
+    for name, spr, sw, sh, ox, oy in (("buddha", BUD, FW, FH, FX, FY), ("burner", BURN, BW, BH, BX, BY)):
+        for y in range(sh):
+            for x in range(sw):
+                i = (y * sw + x) * 2
+                if not (spr[i] or spr[i + 1]):
+                    continue
+                sx, sy = ox + x, oy + y
+                if not (0 <= sx < W and 0 <= sy < H):
+                    continue
+                if DX0 <= sx <= DX1 and DY0 <= sy <= DY1:
+                    continue
                 total += 1
                 d = (sy * W + sx) * 2
-                if fb[d] != BURN[i] or fb[d + 1] != BURN[i + 1]:
+                if fb[d] != spr[i] or fb[d + 1] != spr[i + 1]:
                     diff += 1
     print("%s: locked px %d, diff %d (%.4f%%)" % (tag, total, diff, 100.0 * diff / max(1, total)))
     return diff == 0

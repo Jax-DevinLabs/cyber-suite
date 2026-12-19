@@ -2,11 +2,11 @@
 # themes/dunhuang_shrine/theme.py —— 敦煌佛龛 B 方案（分层合成：佛特写 + 香炉前景）
 #
 # 老板 2026.12.19 拍板重新设计：竖排两元素必然画成窄条（两侧全空）→ 改分层：
-#   层1 bg.bin       佛陀半身特写 240×240 整帧（1:1，黑=0）
-#   层2 burner.bin   香炉前景 90×78（烘焙期从母版缩好，运行时 1:1 blit）
+#   层1 buddha.bin   佛陀全身像 120×171（烘焙期缩0.75，上移摆放 x60 y2）
+#   层2 burner.bin   香炉 48×42（正中央贴底 x96 y185，与佛像不重叠）
 #   层3 程序化        香/香头/青烟/叩拜涟漪（只在动态区）
 # 保真：所有层屏幕字节 == bin 字节（1:1）；缩放只在烘焙期一次性完成。
-# 构图：佛全身像（头顶~莲座完整）居中占主画面，香炉前景缩到右下角（x176 y196），避开莲座不遮佛。
+# 构图：佛全身像上部居中（x60 y2，底173），香炉正中央贴底（x96 y185，顶185）——两者不重叠。
 # 互动：默认三炷香燃；feed 添香(≤5)；tap 叩拜；reset 熄香。
 
 import math
@@ -15,11 +15,12 @@ import random
 W = H = 240
 TWO_PI = 6.28318530718
 FRAME = W * H * 2
-BX, BY, BW, BH = 176, 196, 48, 42     # 香炉摆放（右下角前景，避开佛莲座）
+FX, FY, FW, FH = 60, 2, 120, 171      # 佛陀全身像（上部居中）
+BX, BY, BW, BH = 96, 185, 48, 42      # 香炉（正中央贴底，与佛像不重叠）
 MOUTH = 6                               # 炉口在香炉精灵内的 y
 # 动态区：香炉上方通道（香身/青烟/涟漪），香短 20px
-DX0, DY0, DX1, DY1 = 182, 178, 218, 208
-SLOTS = (190, 200, 210)
+DX0, DY0, DX1, DY1 = 90, 165, 150, 200
+SLOTS = (112, 120, 128)
 BURN_Y = BY + MOUTH
 
 C_STICK = 0x9820        # 香身赭红
@@ -58,12 +59,13 @@ class Theme:
             _d = __file__.replace("\\", "/").rsplit("/", 1)[0]
             if _d and not _d.startswith("/") and ":" not in _d[:3]:
                 _d = "/" + _d
-            _b = bytearray(FRAME)
-            _f = open(_d + "/bg.bin", "rb")
-            _n = _f.readinto(_b); _f.close()
-            if _n == FRAME:
-                self.bg = _b
             _sz = json.load(open(_d + "/sizes.json"))
+            fw, fh = _sz["buddha"]
+            _fb = bytearray(fw * fh * 2)
+            _ff = open(_d + "/buddha.bin", "rb")
+            _nf = _ff.readinto(_fb); _ff.close()
+            if _nf == fw * fh * 2:
+                self.bg = (_fb, fw, fh)
             bw, bh = _sz["burner"]
             _b2 = bytearray(bw * bh * 2)
             _f2 = open(_d + "/burner.bin", "rb")
@@ -126,12 +128,17 @@ class Theme:
         fb[i + 1] = c & 0xFF
 
     def _put_black(self, fb, x, y, c):
+        """只在佛陀精灵的黑区写像素（佛光粒子，主体字节不动）。"""
         xi = int(x); yi = int(y)
         if xi < 0 or xi >= W or yi < 0 or yi >= H:
             return
+        b, fw, fh = self.bg
+        sx, sy = xi - FX, yi - FY
         i = (yi * W + xi) * 2
-        if self.bg[i] or self.bg[i + 1]:
-            return
+        if 0 <= sx < fw and 0 <= sy < fh:
+            j = (sy * fw + sx) * 2
+            if b[j] or b[j + 1]:
+                return
         fb[i] = c >> 8
         fb[i + 1] = c & 0xFF
 
@@ -140,14 +147,30 @@ class Theme:
         if self.bg is None or self.burner is None:
             cv.clear(0)
             return
-        # 层1：佛陀整帧 1:1
-        fb[:] = self.bg
+        # 层0：黑底
+        for i in range(0, FRAME, 2):
+            fb[i] = 0; fb[i + 1] = 0
+        # 层1：佛陀全身像 1:1 blit（黑=透明）
+        b, fw, fh = self.bg
+        for y in range(fh):
+            sy = FY + y
+            if sy < 0 or sy >= H:
+                continue
+            row = y * fw * 2
+            for x in range(fw):
+                sx = FX + x
+                if sx < 0 or sx >= W:
+                    continue
+                i = row + x * 2
+                if b[i] or b[i + 1]:
+                    d = (sy * W + sx) * 2
+                    fb[d] = b[i]; fb[d + 1] = b[i + 1]
         # 佛光粒子（只在佛陀层黑区）
         s = math.sin(self.t * 0.9 * self.speed)
         if s > 0.2:
             for i in range(18):
                 a = i * TWO_PI / 18.0 + self.t * 0.05 * self.speed
-                self._put_black(fb, 120 + math.cos(a) * 88, 110 + math.sin(a) * 88, C_HALO)
+                self._put_black(fb, 120 + math.cos(a) * 56, 88 + math.sin(a) * 56, C_HALO)
         for p in self.part:
             self._put_black(fb, p[0], p[1], C_HALO if p[2] > 0.55 else C_SMOKE_D)
         # 层2：香炉前景 1:1 blit（黑=透明）
@@ -184,7 +207,7 @@ class Theme:
             r = (1.0 - self.ripple) * 8.0
             for i in range(16):
                 a = i * TWO_PI / 16.0
-                self._put_dyn(fb, 200 + math.cos(a) * r, BURN_Y + math.sin(a) * r * 0.4, C_GOLD)
+                self._put_dyn(fb, 120 + math.cos(a) * r, BURN_Y + math.sin(a) * r * 0.4, C_GOLD)
 
     def command(self, cmd):
         t = cmd.get("t")
