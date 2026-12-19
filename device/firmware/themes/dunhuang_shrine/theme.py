@@ -89,6 +89,9 @@ class Theme:
         k = self.speed
         for st in self.sticks:
             st[1] -= dt * 1.6 * k
+            # 香不消失：燃到很短自动续上一炷（老板要画面永远有香，跟参考图一致）
+            if st[1] < 3.0:
+                st[1] = 18.0 + random.uniform(0, 3)
             head_y = BURN_Y - st[1]
             for p in st[3]:
                 p[1] = head_y
@@ -98,7 +101,6 @@ class Theme:
                     p[0] = st[0] + random.uniform(-1, 1)
                     p[4] = random.uniform(0, TWO_PI)
                 p[0] += math.sin(self.t * 1.3 * k + p[4] + p[2] * 0.08) * dt * 5.0 * k
-        self.sticks = [st for st in self.sticks if st[1] > 0.0]
         if self.ripple > 0.0:
             self.ripple -= dt * 0.9
         if self.boost > 0.0:
