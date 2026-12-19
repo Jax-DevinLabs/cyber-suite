@@ -32,6 +32,55 @@ C_GOLD = 0xFE6A         # 金
 C_HALO = 0xFE6A
 
 
+# 连续强度光晕加色：板端 viper 快路，PC Python 兜底
+try:
+    import micropython
+
+    @micropython.viper
+    def _glow_add(fb, glow, k: int):
+        """fb += glow * k/256，封顶加色；只处理 glow 非黑像素。"""
+        pd = ptr8(fb); ps = ptr8(glow)
+        n = int(len(fb))
+        i = 0
+        while i < n:
+            gh = ps[i]; gl = ps[i + 1]
+            if gh or gl:
+                v = (gh << 8) | gl
+                r = (((v >> 11) & 31) * k) >> 8
+                g = (((v >> 5) & 63) * k) >> 8
+                b = ((v & 31) * k) >> 8
+                d = ((pd[i] << 8) | pd[i + 1]) + ((r << 11) | (g << 5) | b)
+                dr = (d >> 11) & 31; dg = (d >> 5) & 63; db = d & 31
+                if dr > 27: dr = 27
+                if dg > 58: dg = 58
+                if db > 24: db = 24
+                q = (dr << 11) | (dg << 5) | db
+                pd[i] = q >> 8; pd[i + 1] = q & 0xFF
+            i += 2
+
+    def glow_k(k_float):
+        return int(k_float * 256)
+except ImportError:
+    def _glow_add(fb, glow, k):
+        n = len(fb); i = 0
+        while i < n:
+            gh = glow[i]; gl = glow[i + 1]
+            if gh or gl:
+                v = (gh << 8) | gl
+                r = int(((v >> 11) & 31) * k)
+                g = int(((v >> 5) & 63) * k)
+                b = int((v & 31) * k)
+                d = ((fb[i] << 8) | fb[i + 1]) + ((r << 11) | (g << 5) | b)
+                dr = (d >> 11) & 31; dg = (d >> 5) & 63; db = d & 31
+                if dr > 27: dr = 27
+                if dg > 58: dg = 58
+                if db > 24: db = 24
+                q = (dr << 11) | (dg << 5) | db
+                fb[i] = q >> 8; fb[i + 1] = q & 0xFF
+            i += 2
+    def glow_k(k_float):
+        return k_float
+
 class Theme:
     no_clear = True
 
@@ -43,6 +92,7 @@ class Theme:
         self.ripple = 0.0
         self.boost = 0.0
         self.bless = 0.0
+        self.special = 0.0
         self.speed = 1.0
 
     def setup(self, cfg):
@@ -50,9 +100,10 @@ class Theme:
         self.ripple = 0.0
         self.boost = 0.0
         self.bless = 0.0
+        self.special = 0.0
         self.speed = max(0.0, min(4.0, float(cfg.get("burnSpeed", 100) or 100))) / 100.0
         self.static = None      # 预合成整帧（佛+炉），draw 一次整片拷贝
-        self.halo = None        # 8 帧佛光呼吸整帧（C 方案顶部光柱+背光）
+        self.glow = None        # 神像贴身光晕蒙版（连续强度呼吸，香炉无光）
         try:
             _d = __file__.replace("\\", "/").rsplit("/", 1)[0]
             if _d and not _d.startswith("/") and ":" not in _d[:3]:
@@ -62,11 +113,11 @@ class Theme:
             _n = _f.readinto(_sf); _f.close()
             if _n == FRAME:
                 self.static = _sf
-            _hf = bytearray(FRAME * 8)
-            _fh = open(_d + "/halo_frames.bin", "rb")
-            _nh = _fh.readinto(_hf); _fh.close()
-            if _nh == FRAME * 8:
-                self.halo = _hf
+            _gf = bytearray(FRAME)
+            _fg = open(_d + "/glow.bin", "rb")
+            _ng = _fg.readinto(_gf); _fg.close()
+            if _ng == FRAME:
+                self.glow = _gf
         except Exception:
             pass
         if self.static is None:
@@ -109,6 +160,8 @@ class Theme:
             self.boost -= dt * 0.5
         if self.bless > 0.0:
             self.bless -= dt * 0.45
+        if self.special > 0.0:
+            self.special -= dt * 0.32
 
     def _put_dyn(self, fb, x, y, c):
         xi = int(x); yi = int(y)
@@ -134,12 +187,13 @@ class Theme:
         if self.static is None:
             cv.clear(0)
             return
-        # 佛光呼吸：8 帧整帧按相位切换（轻微起伏，整片拷贝零开销）
-        if self.halo is not None:
-            fi = int(self.t * 4.0 * self.speed) % 8
-            fb[:] = self.halo[fi * FRAME:(fi + 1) * FRAME]
-        else:
-            fb[:] = self.static
+        # 神像贴身光晕：连续 sin 强度呼吸（无 8 帧跳变）；香炉无光
+        fb[:] = self.static
+        if self.glow is not None:
+            breath = 0.55 + 0.45 * math.sin(self.t * 2.2 * self.speed * TWO_PI / 3.0)
+            if self.boost > 0.0:
+                breath = min(1.0, breath + 0.35 * self.boost)
+            _glow_add(fb, self.glow, glow_k(breath))
         # 层3：香（香炉已合成进 static）
         for st in self.sticks:
             x, length = st[0], st[1]
@@ -178,6 +232,18 @@ class Theme:
                     if not (fb[j] or fb[j + 1]):
                         fb[j] = C_GOLD >> 8; fb[j + 1] = C_GOLD & 0xFF
 
+        # 炼丹：丹炉口金色光柱+上升光粒（控制台「炼丹」）
+        if self.special > 0.0:
+            for i in range(24):
+                a = i * 2.39996 + self.t * 2.0
+                rad = 3.0 + (1.0 - self.special) * 22.0
+                px = int(120 + math.cos(a) * rad)
+                py = int(BURN_Y - (1.0 - self.special) * 46.0)
+                if 0 <= px < W and 0 <= py < H:
+                    j = (py * W + px) * 2
+                    if not fb[j] and not fb[j + 1]:
+                        fb[j] = C_GOLD >> 8; fb[j + 1] = C_GOLD & 0xFF
+
     def command(self, cmd):
         t = cmd.get("t")
         # 烧香（兼容 feed / incense）：添一炷香、香火转旺
@@ -193,11 +259,15 @@ class Theme:
             self.ripple = 1.0
             self.bless = 1.0
             self.boost = 2.0
+        elif t == "alchemy":
+            self.special = 1.0
+            self.boost = 2.0
         elif t == "reset":
             self.sticks = []
             self.ripple = 0.0
             self.boost = 0.0
             self.bless = 0.0
+            self.special = 0.0
 
     def state(self):
         return {"theme": "taoist", "static": 1 if self.static is not None else 0,
