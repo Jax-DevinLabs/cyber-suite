@@ -1,0 +1,19 @@
+{
+  "id": "incense",
+  "name": "赛博烧香",
+  "name_en": "Cyber Incense",
+  "ver": "1.0.0",
+  "author": "cyber-suite",
+  "desc": "传统鼎式香炉+雕花供桌母版 1:1 像素复刻：炉身/供桌/边框逐字节锁定；拱门内程序化插香（默认三炷缓燃、香头明灭、青烟上升）。feed 添香（≤5 炷）、tap 叩拜（金色涟漪+香火旺）、reset 熄香。逐像素验收锁死区 diff=0。",
+  "tags": ["烧香", "香炉", "母版复刻"],
+  "params": [
+    {"k": "burnSpeed", "label": "燃香速度", "type": "int", "min": 0, "max": 400, "def": 100, "unit": "%"}
+  ],
+  "actions": [
+    {"k": "feed", "label": "添香 🕯️", "style": "primary"},
+    {"k": "tap", "label": "🙏 叩拜"},
+    {"k": "reset", "label": "熄香", "style": "danger"}
+  ],
+  "events": [],
+  "preview": {"accent": "#c8a06a", "bg": "#000000"}
+}

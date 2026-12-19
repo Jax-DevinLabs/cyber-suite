@@ -1,0 +1,20 @@
+{
+  "id": "dunhuang_buddha",
+  "name": "敦煌佛陀",
+  "name_en": "Dunhuang Buddha",
+  "ver": "1.0.0",
+  "author": "cyber-suite",
+  "desc": "敦煌壁画风格坐佛：土红/石青/赭石矿物颜料、火焰背光、飞天藻井、莲座。美工母版 240×240 → 1:1 RGB565 整帧直烘（不缩放/不抽色相/不提边缘/不加色封顶），draw 每帧整帧拷贝，主体像素逐字节等于母版；佛光呼吸光点/上浮光尘/供灯/敲击星芒只画在母版黑区，主体零改动。逐像素验收 diff=0 才算过。",
+  "tags": ["敦煌", "佛陀", "母版复刻"],
+  "params": [
+    {"k": "glowSpeed", "label": "佛光速度", "type": "int", "min": 0, "max": 400, "def": 100, "unit": "%"},
+    {"k": "particles", "label": "光尘密度", "type": "int", "min": 0, "max": 40, "def": 12, "unit": "颗"}
+  ],
+  "actions": [
+    {"k": "feed", "label": "供灯 🕯️", "style": "primary"},
+    {"k": "tap", "label": "👆 星芒"},
+    {"k": "reset", "label": "重置", "style": "danger"}
+  ],
+  "events": [],
+  "preview": {"accent": "#d98452", "bg": "#000000"}
+}
