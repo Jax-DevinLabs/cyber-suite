@@ -1,0 +1,181 @@
+# -*- coding: utf-8 -*-
+# themes/dunhuang_shrine/theme.py —— 敦煌佛龛 B 方案（分层合成：佛特写 + 香炉前景）
+#
+# 老板 2026.12.19 拍板重新设计：竖排两元素必然画成窄条（两侧全空）→ 改分层：
+#   层1 buddha.bin   佛陀全身像 120×171（烘焙期缩0.75，上移摆放 x60 y2）
+#   层2 burner.bin   香炉 48×42（正中央贴底 x96 y185，与佛像不重叠）
+#   层3 程序化        香/香头/青烟/叩拜涟漪（只在动态区）
+# 保真：所有层屏幕字节 == bin 字节（1:1）；缩放只在烘焙期一次性完成。
+# 构图：佛全身像上部居中（x60 y2，底173），香炉正中央贴底（x96 y185，顶185）——两者不重叠。
+# 互动：默认三炷香燃；feed 添香(≤5)；tap 叩拜；reset 熄香。
+
+import math
+import random
+
+W = H = 240
+TWO_PI = 6.28318530718
+FRAME = W * H * 2
+FX, FY, FW, FH = 82, 2, 76, 163        # 吕洞宾全身像（上部居中）
+BX, BY, BW, BH = 96, 184, 48, 51      # 道教八卦炉（正中央贴底）
+MOUTH = 13                              # 炉口在香炉精灵内的 y
+# 动态区：香炉上方通道（香身/青烟/涟漪），香短 20px
+DX0, DY0, DX1, DY1 = 90, 170, 150, 204
+SLOTS = (112, 120, 128)
+BURN_Y = BY + MOUTH
+
+C_STICK = 0xC020        # 香身红（RGB≈192,1,0）
+C_EMBER = 0xFFE0        # 香头亮金
+C_EMBER_D = 0xC800
+C_SMOKE = 0xE71C        # 灰烟亮灰白（RGB≈231,225,225）——加强可见度
+C_SMOKE_D = 0xAD55      # 灰烟中灰
+C_GOLD = 0xFE6A         # 金
+C_HALO = 0xFE6A
+
+
+class Theme:
+    no_clear = True
+
+    def __init__(self, api):
+        self.api = api
+        self.cv = api.cv
+        self.t = 0.0
+        self.sticks = []
+        self.ripple = 0.0
+        self.boost = 0.0
+        self.speed = 1.0
+
+    def setup(self, cfg):
+        self.t = 0.0
+        self.ripple = 0.0
+        self.boost = 0.0
+        self.speed = max(0.0, min(4.0, float(cfg.get("burnSpeed", 100) or 100))) / 100.0
+        self.static = None      # 预合成整帧（佛+炉），draw 一次整片拷贝
+        self.halo = None        # 8 帧佛光呼吸整帧（C 方案顶部光柱+背光）
+        try:
+            _d = __file__.replace("\\", "/").rsplit("/", 1)[0]
+            if _d and not _d.startswith("/") and ":" not in _d[:3]:
+                _d = "/" + _d
+            _sf = bytearray(FRAME)
+            _f = open(_d + "/static.bin", "rb")
+            _n = _f.readinto(_sf); _f.close()
+            if _n == FRAME:
+                self.static = _sf
+            _hf = bytearray(FRAME * 8)
+            _fh = open(_d + "/halo_frames.bin", "rb")
+            _nh = _fh.readinto(_hf); _fh.close()
+            if _nh == FRAME * 8:
+                self.halo = _hf
+        except Exception:
+            pass
+        if self.static is None:
+            print("[taoist] static frame missing -> blank fallback")
+        self.sticks = []
+        for i in range(3):
+            self._add_stick(SLOTS[i], 18.0 + i * 1.5)
+        random.seed(31)
+
+    def _add_stick(self, x, length):
+        smoke = []
+        for i in range(12):
+            smoke.append([float(x) + random.uniform(-1, 1), BURN_Y - length,
+                          i * 7.0, random.uniform(0.5, 1.0), random.uniform(0, TWO_PI)])
+        self.sticks.append([float(x), float(length), random.uniform(0, TWO_PI), smoke])
+
+    def update(self, dt):
+        dt = dt * 0.001
+        if dt <= 0.0:
+            return
+        self.t += dt
+        k = self.speed
+        for st in self.sticks:
+            st[1] -= dt * 1.6 * k
+            # 香不消失：燃到很短自动续上一炷（老板要画面永远有香，跟参考图一致）
+            if st[1] < 3.0:
+                st[1] = 18.0 + random.uniform(0, 3)
+            head_y = BURN_Y - st[1]
+            for p in st[3]:
+                p[1] = head_y
+                p[2] += dt * (10.0 + 5.0 * p[3]) * k
+                if p[2] > 28.0:
+                    p[2] = 0.0
+                    p[0] = st[0] + random.uniform(-1, 1)
+                    p[4] = random.uniform(0, TWO_PI)
+                p[0] += math.sin(self.t * 1.3 * k + p[4] + p[2] * 0.08) * dt * 5.0 * k
+        if self.ripple > 0.0:
+            self.ripple -= dt * 0.9
+        if self.boost > 0.0:
+            self.boost -= dt * 1.2
+
+    def _put_dyn(self, fb, x, y, c):
+        xi = int(x); yi = int(y)
+        if xi < DX0 or xi > DX1 or yi < DY0 or yi > DY1:
+            return
+        i = (yi * W + xi) * 2
+        fb[i] = c >> 8
+        fb[i + 1] = c & 0xFF
+
+    def _put_black(self, fb, x, y, c):
+        """只在合成静态帧的黑区写像素（佛光粒子，主体字节不动）。"""
+        xi = int(x); yi = int(y)
+        if xi < 0 or xi >= W or yi < 0 or yi >= H:
+            return
+        i = (yi * W + xi) * 2
+        if self.static[i] or self.static[i + 1]:
+            return
+        fb[i] = c >> 8
+        fb[i + 1] = c & 0xFF
+
+    def draw(self, cv):
+        fb = cv.buf
+        if self.static is None:
+            cv.clear(0)
+            return
+        # 佛光呼吸：8 帧整帧按相位切换（轻微起伏，整片拷贝零开销）
+        if self.halo is not None:
+            fi = int(self.t * 4.0 * self.speed) % 8
+            fb[:] = self.halo[fi * FRAME:(fi + 1) * FRAME]
+        else:
+            fb[:] = self.static
+        # 层3：香（香炉已合成进 static）
+        for st in self.sticks:
+            x, length = st[0], st[1]
+            top = BURN_Y - length
+            for y in range(int(top), int(BURN_Y)):
+                self._put_dyn(fb, x, y, C_STICK)
+            flick = 0.5 + 0.5 * math.sin(self.t * 7.0 + st[2])
+            self._put_dyn(fb, x, int(top), C_EMBER if flick > 0.35 or self.boost > 0 else C_EMBER_D)
+            self._put_dyn(fb, x + 1, int(top), C_EMBER_D)
+            for p in st[3]:
+                sy = p[1] - p[2]
+                # 3×3 灰色柔团（烟更明显）
+                self._put_dyn(fb, p[0], sy, C_SMOKE)
+                self._put_dyn(fb, p[0] + 1, sy, C_SMOKE)
+                self._put_dyn(fb, p[0] - 1, sy, C_SMOKE_D)
+                self._put_dyn(fb, p[0] + 1, sy + 1, C_SMOKE_D)
+                self._put_dyn(fb, p[0], sy + 1, C_SMOKE_D)
+                self._put_dyn(fb, p[0], sy - 1, C_SMOKE_D)
+        if self.ripple > 0.0:
+            r = (1.0 - self.ripple) * 8.0
+            for i in range(16):
+                a = i * TWO_PI / 16.0
+                self._put_dyn(fb, 120 + math.cos(a) * r, BURN_Y + math.sin(a) * r * 0.4, C_GOLD)
+
+    def command(self, cmd):
+        t = cmd.get("t")
+        if t == "feed":
+            if len(self.sticks) >= 5:
+                self.sticks.pop(0)
+            free = [s for s in SLOTS if s not in [st[0] for st in self.sticks]]
+            x = free[0] if free else SLOTS[len(self.sticks) % 3]
+            self._add_stick(x, 18.0 + random.uniform(0, 4))
+        elif t == "tap":
+            self.ripple = 1.0
+            self.boost = 1.5
+        elif t == "reset":
+            self.sticks = []
+            self.ripple = 0.0
+            self.boost = 0.0
+
+    def state(self):
+        return {"theme": "taoist", "static": 1 if self.static is not None else 0,
+                "sticks": len(self.sticks)}
