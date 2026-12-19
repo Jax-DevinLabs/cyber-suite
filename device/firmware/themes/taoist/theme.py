@@ -16,10 +16,10 @@ W = H = 240
 TWO_PI = 6.28318530718
 FRAME = W * H * 2
 FX, FY, FW, FH = 82, 2, 76, 163        # 吕洞宾全身像（上部居中）
-BX, BY, BW, BH = 96, 184, 48, 51      # 道教八卦炉（正中央贴底）
+BX, BY, BW, BH = 96, 189, 48, 51      # 道教八卦炉（正中央贴底）
 MOUTH = 13                              # 炉口在香炉精灵内的 y
 # 动态区：香炉上方通道（香身/青烟/涟漪），香短 20px
-DX0, DY0, DX1, DY1 = 90, 170, 150, 204
+DX0, DY0, DX1, DY1 = 90, 180, 150, 208
 SLOTS = (112, 120, 128)
 BURN_Y = BY + MOUTH
 
@@ -98,7 +98,7 @@ class Theme:
             for p in st[3]:
                 p[1] = head_y
                 p[2] += dt * (10.0 + 5.0 * p[3]) * k
-                if p[2] > 28.0:
+                if p[2] > 16.0:
                     p[2] = 0.0
                     p[0] = st[0] + random.uniform(-1, 1)
                     p[4] = random.uniform(0, TWO_PI)
