@@ -153,8 +153,8 @@ const themes=[
   {id:'winter',nm:'冬季圣诞',vr:'v2.5.0',img:'img/board_winter.png',acts:[['大雪 ❄️','primary'],['雪橇 🛷',''],['重置','danger']]},
   {id:'sponge',nm:'海绵宝宝',vr:'v2.4.1',img:'img/board_sponge.png',acts:[['挥网 🪼','primary'],['重置','danger']]},
   {id:'halloween',nm:'万圣夜',vr:'v2.2.0',img:'img/cur_halloween.png',acts:[['幽灵 👻','primary'],['蝙蝠 🦇',''],['南瓜 🎃',''],['幽灵群舞 💃',''],['蝙蝠惊飞 🦇',''],['重置','danger']]},
-  {id:'dunhuang_shrine',nm:'敦煌佛龛',vr:'v7.0',img:'img/board_shrine.png',acts:[['供灯 🕯️','primary'],['叩拜 🙏',''],['重置','danger']]},
-  {id:'taoist',nm:'太上老君',vr:'v1.0',img:'img/board_taoist.png',acts:[['烧香 ⛽','primary'],['祈福 🙏',''],['熄香','danger']]}
+  {id:'dunhuang_shrine',nm:'敦煌佛龛',vr:'v7.0',img:'img/board_shrine.png',acts:[['供灯 🕯️','primary'],['叩拜 🙏',''],['诵经 📿',''],['重置','danger']]},
+  {id:'taoist',nm:'太上老君',vr:'v1.0',img:'img/board_taoist.png',acts:[['烧香 ⛽','primary'],['祈福 🙏',''],['炼丹 🔥',''],['熄香','danger']]}
 ];
 // 主题参数 schema（真实来自各 theme.json；板端 /api/meta 就绪后改为动态拉取）
 const SCHEMA={
@@ -271,8 +271,8 @@ function renderActs(){
     else if(cur==='winter') ct=a.includes('大雪')?'snow':'sleigh';
     else if(cur==='fireworks') ct=a.includes('重置')?'reset':a.includes('空中')?'burst':a.includes('作揖')?'bow':a.includes('跃起')?'hop':a.includes('托举')?'lift':'launch';
     else if(cur==='halloween') ct=a.includes('重置')?'reset':a.includes('群舞')?'dance':a.includes('惊飞')?'scatter':'add';
-    else if(cur==='dunhuang_shrine') ct=a.includes('重置')?'reset':a.includes('叩拜')?'tap':'feed';
-    else if(cur==='taoist') ct=a.includes('熄香')?'reset':a.includes('祈福')?'bless':'incense';
+    else if(cur==='dunhuang_shrine') ct=a.includes('重置')?'reset':a.includes('叩拜')?'tap':a.includes('诵经')?'chant':'feed';
+    else if(cur==='taoist') ct=a.includes('熄香')?'reset':a.includes('祈福')?'bless':a.includes('炼丹')?'alchemy':'incense';
     const cmd={t:ct};
     if(ct==='add'){
       const k=cur==='halloween'?(a.includes('蝙蝠')?'bat':a.includes('南瓜')?'pkn':'gho')
