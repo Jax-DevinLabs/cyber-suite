@@ -1,0 +1,20 @@
+{
+  "id": "cyber_buddha",
+  "name": "赛博佛陀",
+  "name_en": "Cyber Buddha",
+  "ver": "1.0.0",
+  "author": "cyber-suite",
+  "desc": "赛博佛陀样板主题：美工 AI 母版 240×240（金青电路佛陀+曼陀罗背光+莲座）1:1 像素复刻到屏幕——母版黑底归零后整帧 RGB565 直烘（不缩放/不抽色相/不提边缘/不加色封顶），draw 每帧整帧拷贝，主体像素逐字节等于母版；动效只画在母版黑区（曼陀罗呼吸光环/上浮光尘/供灯/敲击星芒），主体零改动。逐像素验收 diff=0 才算过。",
+  "tags": ["赛博", "佛陀", "母版复刻"],
+  "params": [
+    {"k": "glowSpeed", "label": "光效速度", "type": "int", "min": 0, "max": 400, "def": 100, "unit": "%"},
+    {"k": "particles", "label": "光尘密度", "type": "int", "min": 0, "max": 40, "def": 12, "unit": "颗"}
+  ],
+  "actions": [
+    {"k": "feed", "label": "供灯 🕯️", "style": "primary"},
+    {"k": "tap", "label": "👆 星芒"},
+    {"k": "reset", "label": "重置", "style": "danger"}
+  ],
+  "events": [],
+  "preview": {"accent": "#ffd66b", "bg": "#000000"}
+}
