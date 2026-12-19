@@ -8,6 +8,7 @@ ROOT = r"D:/projeck_work/cyber-suite/device"
 D = ROOT + "/firmware/themes/dunhuang_shrine"
 sys.path.insert(0, ROOT); sys.path.insert(0, ROOT + "/firmware")
 W = H = 240
+HALO = open(D + "/halo_frames.bin", "rb").read()[:240 * 240 * 2]  # 第0帧为基准
 BUD = open(D + "/buddha.bin", "rb").read()
 BURN = open(D + "/burner.bin", "rb").read()
 FW, FH = 120, 171
@@ -19,7 +20,8 @@ DX0, DY0, DX1, DY1 = 90, 165, 150, 200
 
 def check(fb, tag):
     diff = total = 0
-    for name, spr, sw, sh, ox, oy in (("buddha", BUD, FW, FH, FX, FY), ("burner", BURN, BW, BH, BX, BY)):
+    # 基准用 halo 整帧（佛光+佛+炉），只比对非黑像素；动态区排除
+    for name, spr, sw, sh, ox, oy in (("halo", HALO, W, H, 0, 0),):
         for y in range(sh):
             for x in range(sw):
                 i = (y * sw + x) * 2
@@ -50,7 +52,8 @@ def main():
     class Api:
         def __init__(self): self.cv = Canvas()
     api = Api(); th = mod.Theme(api); th.setup({})
-    for _ in range(50): th.update(16)
+    th.t = 0.0  # 锁定第0帧佛光，便于逐字节比对
+    for _ in range(50): th.update(0)  # dt=0 不推进相位
     th.draw(api.cv)
     ok = check(api.cv.buf, "PC sim")
     out = bytearray(W * H * 3)

@@ -23,10 +23,10 @@ DX0, DY0, DX1, DY1 = 90, 165, 150, 200
 SLOTS = (112, 120, 128)
 BURN_Y = BY + MOUTH
 
-C_STICK = 0x9820        # 香身赭红
+C_STICK = 0xC020        # 香身红（RGB≈192,1,0）
 C_EMBER = 0xFFE0        # 香头亮金
 C_EMBER_D = 0xC800
-C_SMOKE = 0xC7FF        # 青烟亮白青
+C_SMOKE = 0xAD55        # 灰烟亮灰（RGB≈173,170,170）
 C_SMOKE_D = 0x8D76
 C_GOLD = 0xFE6A         # 金
 C_HALO = 0xFE6A
@@ -43,7 +43,6 @@ class Theme:
         self.ripple = 0.0
         self.boost = 0.0
         self.speed = 1.0
-        self.part = []
 
     def setup(self, cfg):
         self.t = 0.0
@@ -51,6 +50,7 @@ class Theme:
         self.boost = 0.0
         self.speed = max(0.0, min(4.0, float(cfg.get("burnSpeed", 100) or 100))) / 100.0
         self.static = None      # 预合成整帧（佛+炉），draw 一次整片拷贝
+        self.halo = None        # 8 帧佛光呼吸整帧（C 方案顶部光柱+背光）
         try:
             _d = __file__.replace("\\", "/").rsplit("/", 1)[0]
             if _d and not _d.startswith("/") and ":" not in _d[:3]:
@@ -60,20 +60,23 @@ class Theme:
             _n = _f.readinto(_sf); _f.close()
             if _n == FRAME:
                 self.static = _sf
+            _hf = bytearray(FRAME * 8)
+            _fh = open(_d + "/halo_frames.bin", "rb")
+            _nh = _fh.readinto(_hf); _fh.close()
+            if _nh == FRAME * 8:
+                self.halo = _hf
         except Exception:
             pass
         if self.static is None:
             print("[shrine] static frame missing -> blank fallback")
         self.sticks = []
         for i in range(3):
-            self._add_stick(SLOTS[i], 8.0 + i * 1.5)
+            self._add_stick(SLOTS[i], 18.0 + i * 1.5)
         random.seed(31)
-        self.part = [[random.uniform(0, W), random.uniform(0, H),
-                      random.uniform(0.3, 0.8), random.uniform(0, TWO_PI)] for _ in range(10)]
 
     def _add_stick(self, x, length):
         smoke = []
-        for i in range(6):
+        for i in range(8):
             smoke.append([float(x) + random.uniform(-1, 1), BURN_Y - length,
                           i * 7.0, random.uniform(0.5, 1.0), random.uniform(0, TWO_PI)])
         self.sticks.append([float(x), float(length), random.uniform(0, TWO_PI), smoke])
@@ -90,18 +93,12 @@ class Theme:
             for p in st[3]:
                 p[1] = head_y
                 p[2] += dt * (10.0 + 5.0 * p[3]) * k
-                if p[2] > 18.0:
+                if p[2] > 28.0:
                     p[2] = 0.0
                     p[0] = st[0] + random.uniform(-1, 1)
                     p[4] = random.uniform(0, TWO_PI)
                 p[0] += math.sin(self.t * 1.3 * k + p[4] + p[2] * 0.08) * dt * 5.0 * k
         self.sticks = [st for st in self.sticks if st[1] > 0.0]
-        for p in self.part:
-            p[1] -= dt * 10.0 * k * p[2]
-            p[0] += math.sin(self.t * 0.6 * k + p[3]) * dt * 3.0 * k
-            if p[1] < -2.0:
-                p[1] = H + 2.0
-                p[0] = random.uniform(0, W)
         if self.ripple > 0.0:
             self.ripple -= dt * 0.9
         if self.boost > 0.0:
@@ -131,16 +128,12 @@ class Theme:
         if self.static is None:
             cv.clear(0)
             return
-        # 佛+炉预合成整帧，一次整片拷贝（无需 Python 逐像素 blit）
-        fb[:] = self.static
-        # 佛光粒子（只在静态帧黑区）
-        s = math.sin(self.t * 0.9 * self.speed)
-        if s > 0.2:
-            for i in range(18):
-                a = i * TWO_PI / 18.0 + self.t * 0.05 * self.speed
-                self._put_black(fb, 120 + math.cos(a) * 56, 88 + math.sin(a) * 56, C_HALO)
-        for p in self.part:
-            self._put_black(fb, p[0], p[1], C_HALO if p[2] > 0.55 else C_SMOKE_D)
+        # 佛光呼吸：8 帧整帧按相位切换（轻微起伏，整片拷贝零开销）
+        if self.halo is not None:
+            fi = int(self.t * 4.0 * self.speed) % 8
+            fb[:] = self.halo[fi * FRAME:(fi + 1) * FRAME]
+        else:
+            fb[:] = self.static
         # 层3：香（香炉已合成进 static）
         for st in self.sticks:
             x, length = st[0], st[1]
@@ -168,7 +161,7 @@ class Theme:
                 self.sticks.pop(0)
             free = [s for s in SLOTS if s not in [st[0] for st in self.sticks]]
             x = free[0] if free else SLOTS[len(self.sticks) % 3]
-            self._add_stick(x, 8.0 + random.uniform(0, 3))
+            self._add_stick(x, 18.0 + random.uniform(0, 4))
         elif t == "tap":
             self.ripple = 1.0
             self.boost = 1.5
