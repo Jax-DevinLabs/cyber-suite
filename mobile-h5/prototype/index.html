@@ -152,7 +152,9 @@ const themes=[
   {id:'fireworks',nm:'春节烟花',vr:'v2.4.2',img:'img/board_fireworks.png',acts:[['烟花 🎆','primary'],['空中开花 💥',''],['舞狮作揖 🙇',''],['舞狮跃起 🐉',''],['托举站立 🏮',''],['重置','danger']]},
   {id:'winter',nm:'冬季圣诞',vr:'v2.5.0',img:'img/board_winter.png',acts:[['大雪 ❄️','primary'],['雪橇 🛷',''],['重置','danger']]},
   {id:'sponge',nm:'海绵宝宝',vr:'v2.4.1',img:'img/board_sponge.png',acts:[['挥网 🪼','primary'],['重置','danger']]},
-  {id:'halloween',nm:'万圣夜',vr:'v2.2.0',img:'img/cur_halloween.png',acts:[['幽灵 👻','primary'],['蝙蝠 🦇',''],['南瓜 🎃',''],['幽灵群舞 💃',''],['蝙蝠惊飞 🦇',''],['重置','danger']]}
+  {id:'halloween',nm:'万圣夜',vr:'v2.2.0',img:'img/cur_halloween.png',acts:[['幽灵 👻','primary'],['蝙蝠 🦇',''],['南瓜 🎃',''],['幽灵群舞 💃',''],['蝙蝠惊飞 🦇',''],['重置','danger']]},
+  {id:'dunhuang_shrine',nm:'敦煌佛龛',vr:'v7.0',img:'img/board_shrine.png',acts:[['供灯 🕯️','primary'],['叩拜 🙏',''],['重置','danger']]},
+  {id:'taoist',nm:'太上老君',vr:'v1.0',img:'img/board_taoist.png',acts:[['烧香 ⛽','primary'],['祈福 🙏',''],['熄香','danger']]}
 ];
 // 主题参数 schema（真实来自各 theme.json；板端 /api/meta 就绪后改为动态拉取）
 const SCHEMA={
@@ -163,7 +165,9 @@ const SCHEMA={
   fireworks:[{k:'density',label:'烟花密度',min:1,max:6,def:3,unit:''},
              {k:'size',label:'每朵粒子数',min:12,max:40,def:22,unit:''}],
   sponge:[{k:'jelly',label:'水母数量',min:2,max:8,def:3,unit:''}],
-  halloween:[], aquarium:[]
+  halloween:[], aquarium:[],
+  dunhuang_shrine:[{k:'burnSpeed',label:'燃香速度',min:0,max:400,def:100,unit:'%'}],
+  taoist:[{k:'burnSpeed',label:'燃香速度',min:0,max:400,def:100,unit:'%'}]
 };
 let cur=(function(){try{return localStorage.getItem('cyber_cur')||'neon'}catch(e){return 'neon'}})(), autoT=null, seq=0, mq=null;
 const SNAP={parts:[],n:0};
@@ -267,6 +271,8 @@ function renderActs(){
     else if(cur==='winter') ct=a.includes('大雪')?'snow':'sleigh';
     else if(cur==='fireworks') ct=a.includes('重置')?'reset':a.includes('空中')?'burst':a.includes('作揖')?'bow':a.includes('跃起')?'hop':a.includes('托举')?'lift':'launch';
     else if(cur==='halloween') ct=a.includes('重置')?'reset':a.includes('群舞')?'dance':a.includes('惊飞')?'scatter':'add';
+    else if(cur==='dunhuang_shrine') ct=a.includes('重置')?'reset':a.includes('叩拜')?'tap':'feed';
+    else if(cur==='taoist') ct=a.includes('熄香')?'reset':a.includes('祈福')?'bless':'incense';
     const cmd={t:ct};
     if(ct==='add'){
       const k=cur==='halloween'?(a.includes('蝙蝠')?'bat':a.includes('南瓜')?'pkn':'gho')
