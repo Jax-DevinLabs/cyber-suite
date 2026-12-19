@@ -1,0 +1,21 @@
+{
+  "id": "guangong",
+  "name": "关公·武财神",
+  "name_en": "Guan Gong",
+  "ver": "1.0.0",
+  "author": "cyber-suite",
+  "desc": "关公武财神全身像（永乐宫壁画画风：红脸长髯、绿袍金甲、青龙偃月刀、火焰背光），纯黑背景无添加。1:1 母版保真，神像贴身光晕连续呼吸（香炉无光）；八卦炉贴底、三炷香常驻+灰烟。互动：上香、敬酒、祈财（金币喷发）、掷筊（吉凶）、熄香。",
+  "tags": ["关公", "财神", "国风", "母版复刻"],
+  "params": [
+    {"k": "burnSpeed", "label": "燃香速度", "type": "int", "min": 0, "max": 400, "def": 100, "unit": "%"}
+  ],
+  "actions": [
+    {"k": "incense", "label": "上香 🕯️", "style": "primary"},
+    {"k": "toast", "label": "敬酒 🍶"},
+    {"k": "wealth", "label": "祈财 💰"},
+    {"k": "divine", "label": "掷筊 🔮"},
+    {"k": "reset", "label": "熄香", "style": "danger"}
+  ],
+  "events": [],
+  "preview": {"accent": "#c8321e", "bg": "#000000"}
+}
