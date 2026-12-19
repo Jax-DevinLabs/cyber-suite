@@ -154,7 +154,8 @@ const themes=[
   {id:'sponge',nm:'海绵宝宝',vr:'v2.4.1',img:'img/board_sponge.png',acts:[['挥网 🪼','primary'],['重置','danger']]},
   {id:'halloween',nm:'万圣夜',vr:'v2.2.0',img:'img/cur_halloween.png',acts:[['幽灵 👻','primary'],['蝙蝠 🦇',''],['南瓜 🎃',''],['幽灵群舞 💃',''],['蝙蝠惊飞 🦇',''],['重置','danger']]},
   {id:'dunhuang_shrine',nm:'敦煌佛龛',vr:'v7.0',img:'img/board_shrine.png',acts:[['供灯 🕯️','primary'],['叩拜 🙏',''],['诵经 📿',''],['重置','danger']]},
-  {id:'taoist',nm:'太上老君',vr:'v1.0',img:'img/board_taoist.png',acts:[['烧香 ⛽','primary'],['祈福 🙏',''],['炼丹 🔥',''],['熄香','danger']]}
+  {id:'taoist',nm:'太上老君',vr:'v1.0',img:'img/board_taoist.png',acts:[['烧香 ⛽','primary'],['祈福 🙏',''],['炼丹 🔥',''],['熄香','danger']]},
+  {id:'guangong',nm:'关公武财神',vr:'v1.0',img:'img/board_guangong.png',acts:[['上香 🕯️','primary'],['敬酒 🍶',''],['祈财 💰',''],['掷筊 🔮',''],['熄香','danger']]}
 ];
 // 主题参数 schema（真实来自各 theme.json；板端 /api/meta 就绪后改为动态拉取）
 const SCHEMA={
@@ -167,7 +168,8 @@ const SCHEMA={
   sponge:[{k:'jelly',label:'水母数量',min:2,max:8,def:3,unit:''}],
   halloween:[], aquarium:[],
   dunhuang_shrine:[{k:'burnSpeed',label:'燃香速度',min:0,max:400,def:100,unit:'%'}],
-  taoist:[{k:'burnSpeed',label:'燃香速度',min:0,max:400,def:100,unit:'%'}]
+  taoist:[{k:'burnSpeed',label:'燃香速度',min:0,max:400,def:100,unit:'%'}],
+  guangong:[{k:'burnSpeed',label:'燃香速度',min:0,max:400,def:100,unit:'%'}]
 };
 let cur=(function(){try{return localStorage.getItem('cyber_cur')||'neon'}catch(e){return 'neon'}})(), autoT=null, seq=0, mq=null;
 const SNAP={parts:[],n:0};
@@ -273,6 +275,7 @@ function renderActs(){
     else if(cur==='halloween') ct=a.includes('重置')?'reset':a.includes('群舞')?'dance':a.includes('惊飞')?'scatter':'add';
     else if(cur==='dunhuang_shrine') ct=a.includes('重置')?'reset':a.includes('叩拜')?'tap':a.includes('诵经')?'chant':'feed';
     else if(cur==='taoist') ct=a.includes('熄香')?'reset':a.includes('祈福')?'bless':a.includes('炼丹')?'alchemy':'incense';
+    else if(cur==='guangong') ct=a.includes('熄香')?'reset':a.includes('敬酒')?'toast':a.includes('祈财')?'wealth':a.includes('掷筊')?'divine':'incense';
     const cmd={t:ct};
     if(ct==='add'){
       const k=cur==='halloween'?(a.includes('蝙蝠')?'bat':a.includes('南瓜')?'pkn':'gho')
