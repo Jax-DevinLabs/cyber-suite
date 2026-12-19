@@ -15,8 +15,8 @@ W = H = 240
 JOBS = {
     "dunhuang_buddha": ("buddha_dunhuang_240.png", "dunhuang_buddha",
                         []),                    # 佛陀：光效只写纯黑区，非黑像素全锁死
-    "incense": ("incense_burner_240.png", "incense",
-                [(86, 30, 154, 118)]),          # 烧香：拱门内为动态区（插香/青烟）
+    "incense": ("incense_dunhuang_240.png", "incense",
+                [(88, 43, 152, 105)]),          # 烧香：炉口+火焰背光区为动态区（插香/青烟）
 }
 
 
