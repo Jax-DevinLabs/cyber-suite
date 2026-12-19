@@ -26,7 +26,7 @@ C_EMBER = 0xFFE0        # 香头亮金
 C_EMBER_D = 0xC800      # 香头余烬暗红
 C_SMOKE = 0xC7FF        # 青烟亮白青（暗棕背景上高对比）
 C_SMOKE_D = 0x8D76      # 青烟中青
-C_GOLD = 0xFBE0         # 叩拜涟漪金
+C_GOLD = 0xFE6A         # 叩拜涟漪金
 
 
 class Theme:

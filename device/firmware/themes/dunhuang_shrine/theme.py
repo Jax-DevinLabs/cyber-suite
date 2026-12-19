@@ -25,8 +25,8 @@ C_EMBER = 0xFFE0        # 香头亮金
 C_EMBER_D = 0xC800      # 余烬暗红
 C_SMOKE = 0xC7FF        # 青烟亮白青
 C_SMOKE_D = 0x8D76
-C_GOLD = 0xFBE0
-C_HALO = 0xFBE0         # 佛光金点
+C_GOLD = 0xFE6A
+C_HALO = 0xFE6A         # 佛光金点
 
 
 class Theme:
