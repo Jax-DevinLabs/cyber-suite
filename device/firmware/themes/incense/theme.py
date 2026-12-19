@@ -21,7 +21,7 @@ SLOTS = (104, 120, 136)
 BURN_Y = 95
 
 # 香色 RGB565
-C_STICK = 0xA620        # 香身赭红（敦煌壁画色）
+C_STICK = 0x9820        # 香身赭红（RGB≈158,4,0）
 C_EMBER = 0xFFE0        # 香头亮金
 C_EMBER_D = 0xC800      # 香头余烬暗红
 C_SMOKE = 0xC7FF        # 青烟亮白青（暗棕背景上高对比）
