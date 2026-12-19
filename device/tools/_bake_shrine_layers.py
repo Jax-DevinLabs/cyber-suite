@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """_bake_shrine_layers.py —— 敦煌佛龛 B 方案分层烘焙。
-层1 佛陀：buddha_close_240.png → bg.bin 整帧 240×240（1:1，黑=0）
+层1 佛陀：buddha_full_240.png → bg.bin 整帧 240×240（1:1，黑=0）
 层2 香炉：burner_small_240.png → bbox 裁剪 → 烘焙期缩到 90px 宽 → burner.bin + 尺寸
 层3 香/烟/涟漪：程序化，只画在香炉炉口上方的动态区。
 关键：缩放只在烘焙期做一次，运行时 1:1 blit，屏幕像素逐字节等于 bin（保真契约成立）。
@@ -11,7 +11,7 @@ from PIL import Image
 BASE = r"C:/Users/q1372/WorkBuddy/2026-12-11-11-43-28/_待删除/cyber_buddha"
 OUT = r"D:/projeck_work/cyber-suite/device/firmware/themes/dunhuang_shrine"
 W = H = 240
-BURNER_W = 60          # 香炉在最终画面的宽度（前景再缩小，拉开与佛陀层次）
+BURNER_W = 48          # 香炉缩到右下角前景点缀（全身佛像莲座不能被遮）
 
 
 def rgb565(r, g, b):
@@ -20,7 +20,7 @@ def rgb565(r, g, b):
 
 def main():
     # ---- 层1：佛陀整帧 ----
-    im = Image.open(os.path.join(BASE, "buddha_close_240.png")).convert("RGB")
+    im = Image.open(os.path.join(BASE, "buddha_full_240.png")).convert("RGB")
     px = im.load()
     bg = bytearray()
     for y in range(H):

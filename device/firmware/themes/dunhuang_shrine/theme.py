@@ -6,7 +6,7 @@
 #   层2 burner.bin   香炉前景 90×78（烘焙期从母版缩好，运行时 1:1 blit）
 #   层3 程序化        香/香头/青烟/叩拜涟漪（只在动态区）
 # 保真：所有层屏幕字节 == bin 字节（1:1）；缩放只在烘焙期一次性完成。
-# 构图：佛铺满主画面，香炉前景缩小居中贴底（x90 y188，炉口屏幕 y≈195），拉开层次。
+# 构图：佛全身像（头顶~莲座完整）居中占主画面，香炉前景缩到右下角（x176 y196），避开莲座不遮佛。
 # 互动：默认三炷香燃；feed 添香(≤5)；tap 叩拜；reset 熄香。
 
 import math
@@ -15,11 +15,11 @@ import random
 W = H = 240
 TWO_PI = 6.28318530718
 FRAME = W * H * 2
-BX, BY, BW, BH = 90, 188, 60, 52      # 香炉摆放（前景缩小贴底，拉开层次）
-MOUTH = 7                               # 炉口在香炉精灵内的 y
+BX, BY, BW, BH = 176, 196, 48, 42     # 香炉摆放（右下角前景，避开佛莲座）
+MOUTH = 6                               # 炉口在香炉精灵内的 y
 # 动态区：香炉上方通道（香身/青烟/涟漪），香短 20px
-DX0, DY0, DX1, DY1 = 100, 172, 140, 200
-SLOTS = (112, 120, 128)
+DX0, DY0, DX1, DY1 = 182, 178, 218, 208
+SLOTS = (190, 200, 210)
 BURN_Y = BY + MOUTH
 
 C_STICK = 0x9820        # 香身赭红
@@ -76,7 +76,7 @@ class Theme:
             print("[shrine] layer bins missing -> vector fallback")
         self.sticks = []
         for i in range(3):
-            self._add_stick(SLOTS[i], 9.0 + i * 1.5)
+            self._add_stick(SLOTS[i], 8.0 + i * 1.5)
         random.seed(31)
         self.part = [[random.uniform(0, W), random.uniform(0, H),
                       random.uniform(0.3, 0.8), random.uniform(0, TWO_PI)] for _ in range(10)]
@@ -100,7 +100,7 @@ class Theme:
             for p in st[3]:
                 p[1] = head_y
                 p[2] += dt * (10.0 + 5.0 * p[3]) * k
-                if p[2] > 22.0:
+                if p[2] > 18.0:
                     p[2] = 0.0
                     p[0] = st[0] + random.uniform(-1, 1)
                     p[4] = random.uniform(0, TWO_PI)
@@ -147,7 +147,7 @@ class Theme:
         if s > 0.2:
             for i in range(18):
                 a = i * TWO_PI / 18.0 + self.t * 0.05 * self.speed
-                self._put_black(fb, 120 + math.cos(a) * 100, 110 + math.sin(a) * 100, C_HALO)
+                self._put_black(fb, 120 + math.cos(a) * 88, 110 + math.sin(a) * 88, C_HALO)
         for p in self.part:
             self._put_black(fb, p[0], p[1], C_HALO if p[2] > 0.55 else C_SMOKE_D)
         # 层2：香炉前景 1:1 blit（黑=透明）
@@ -181,10 +181,10 @@ class Theme:
                 self._put_dyn(fb, p[0] + 1, sy, C_SMOKE_D)
                 self._put_dyn(fb, p[0], sy + 1, C_SMOKE_D)
         if self.ripple > 0.0:
-            r = (1.0 - self.ripple) * 10.0
+            r = (1.0 - self.ripple) * 8.0
             for i in range(16):
                 a = i * TWO_PI / 16.0
-                self._put_dyn(fb, 120 + math.cos(a) * r, BURN_Y + math.sin(a) * r * 0.4, C_GOLD)
+                self._put_dyn(fb, 200 + math.cos(a) * r, BURN_Y + math.sin(a) * r * 0.4, C_GOLD)
 
     def command(self, cmd):
         t = cmd.get("t")
@@ -193,7 +193,7 @@ class Theme:
                 self.sticks.pop(0)
             free = [s for s in SLOTS if s not in [st[0] for st in self.sticks]]
             x = free[0] if free else SLOTS[len(self.sticks) % 3]
-            self._add_stick(x, 9.0 + random.uniform(0, 3))
+            self._add_stick(x, 8.0 + random.uniform(0, 3))
         elif t == "tap":
             self.ripple = 1.0
             self.boost = 1.5
