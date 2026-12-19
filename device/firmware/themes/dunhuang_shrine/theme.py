@@ -32,52 +32,48 @@ C_GOLD = 0xFE6A         # 金
 C_HALO = 0xFE6A
 
 
-# 连续强度光晕加色：板端 viper 快路，PC Python 兜底
+# 连续强度光晕加色：稀疏表(off,color)×N，板端 viper 快路，PC Python 兜底
 try:
     import micropython
 
     @micropython.viper
-    def _glow_add(fb, glow, k: int):
-        """fb += glow * k/256，封顶加色；只处理 glow 非黑像素。"""
-        pd = ptr8(fb); ps = ptr8(glow)
-        n = int(len(fb))
+    def _glow_add(fb, sp, n: int, k: int):
+        """sp 每项 4 字节: off_lo,off_hi,col_hi,col_lo；fb[off] += color*k/256 封顶。"""
+        pd = ptr8(fb); ps = ptr8(sp)
         i = 0
-        while i < n:
-            gh = ps[i]; gl = ps[i + 1]
-            if gh or gl:
-                v = (gh << 8) | gl
-                r = (((v >> 11) & 31) * k) >> 8
-                g = (((v >> 5) & 63) * k) >> 8
-                b = ((v & 31) * k) >> 8
-                d = ((pd[i] << 8) | pd[i + 1]) + ((r << 11) | (g << 5) | b)
-                dr = (d >> 11) & 31; dg = (d >> 5) & 63; db = d & 31
-                if dr > 27: dr = 27
-                if dg > 58: dg = 58
-                if db > 24: db = 24
-                q = (dr << 11) | (dg << 5) | db
-                pd[i] = q >> 8; pd[i + 1] = q & 0xFF
-            i += 2
+        j = 0
+        while j < n:
+            off = (ps[i] | (ps[i + 1] << 8)) * 2
+            gh = ps[i + 2]; gl = ps[i + 3]
+            v = (gh << 8) | gl
+            r = (((v >> 11) & 31) * k) >> 8
+            g = (((v >> 5) & 63) * k) >> 8
+            b = ((v & 31) * k) >> 8
+            d = ((pd[off] << 8) | pd[off + 1]) + ((r << 11) | (g << 5) | b)
+            dr = (d >> 11) & 31; dg = (d >> 5) & 63; db = d & 31
+            if dr > 27: dr = 27
+            if dg > 58: dg = 58
+            if db > 24: db = 24
+            q = (dr << 11) | (dg << 5) | db
+            pd[off] = q >> 8; pd[off + 1] = q & 0xFF
+            i += 4; j += 1
 
     def glow_k(k_float):
         return int(k_float * 256)
 except ImportError:
-    def _glow_add(fb, glow, k):
-        n = len(fb); i = 0
-        while i < n:
-            gh = glow[i]; gl = glow[i + 1]
-            if gh or gl:
-                v = (gh << 8) | gl
-                r = int(((v >> 11) & 31) * k)
-                g = int(((v >> 5) & 63) * k)
-                b = int((v & 31) * k)
-                d = ((fb[i] << 8) | fb[i + 1]) + ((r << 11) | (g << 5) | b)
-                dr = (d >> 11) & 31; dg = (d >> 5) & 63; db = d & 31
-                if dr > 27: dr = 27
-                if dg > 58: dg = 58
-                if db > 24: db = 24
-                q = (dr << 11) | (dg << 5) | db
-                fb[i] = q >> 8; fb[i + 1] = q & 0xFF
-            i += 2
+    def _glow_add(fb, sp, n, k):
+        for j in range(n):
+            i = j * 4
+            off = (sp[i] | (sp[i + 1] << 8)) * 2
+            v = (sp[i + 2] << 8) | sp[i + 3]
+            r = int(((v >> 11) & 31) * k); g = int(((v >> 5) & 63) * k); b = int((v & 31) * k)
+            d = ((fb[off] << 8) | fb[off + 1]) + ((r << 11) | (g << 5) | b)
+            dr = (d >> 11) & 31; dg = (d >> 5) & 63; db = d & 31
+            if dr > 27: dr = 27
+            if dg > 58: dg = 58
+            if db > 24: db = 24
+            q = (dr << 11) | (dg << 5) | db
+            fb[off] = q >> 8; fb[off + 1] = q & 0xFF
     def glow_k(k_float):
         return k_float
 
@@ -111,11 +107,8 @@ class Theme:
             _n = _f.readinto(_sf); _f.close()
             if _n == FRAME:
                 self.static = _sf
-            _gf = bytearray(FRAME)
-            _fg = open(_d + "/glow.bin", "rb")
-            _ng = _fg.readinto(_gf); _fg.close()
-            if _ng == FRAME:
-                self.glow = _gf
+            _gf = open(_d + "/glow_sparse.bin", "rb").read()
+            self.glow = _gf
         except Exception:
             pass
         if self.static is None:
@@ -189,7 +182,7 @@ class Theme:
             breath = 0.55 + 0.45 * math.sin(self.t * 2.2 * self.speed * TWO_PI / 3.0)
             if self.boost > 0.0:
                 breath = min(1.0, breath + 0.35 * self.boost)
-            _glow_add(fb, self.glow, glow_k(breath))
+            _glow_add(fb, self.glow, len(self.glow) // 4, glow_k(breath))
         # 层3：香（香炉已合成进 static）
         for st in self.sticks:
             x, length = st[0], st[1]
