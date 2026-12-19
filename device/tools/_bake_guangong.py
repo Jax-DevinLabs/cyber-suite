@@ -4,8 +4,8 @@ import json, cv2
 import numpy as np
 
 D = r'D:/projeck_work/cyber-suite/device/firmware/themes/guangong'
-fw, fh = 84, 169
-bw, bh = 48, 43
+fw, fh = 95, 190
+bw, bh = 38, 34
 mouth = 11
 bud = open(D + '/buddha.bin', 'rb').read()
 burn = open(D + '/burner.bin', 'rb').read()
