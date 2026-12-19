@@ -1,32 +1,34 @@
 # -*- coding: utf-8 -*-
-# themes/dunhuang_shrine/theme.py —— 敦煌佛龛同屏（佛陀 + 香炉）
+# themes/dunhuang_shrine/theme.py —— 敦煌佛龛 B 方案（分层合成：佛特写 + 香炉前景）
 #
-# 老板拍板：佛陀和香炉要放同一个画面，美工一张母版同时画好大小/位置（上佛下炉、
-# 中轴对齐），1:1 烘焙 240×240 整帧 RGB565，屏幕逐像素复刻。
-# 构图实测（母版 bunhuang_shrine_240.png）：
-#   佛陀 y10~145（高 135），香炉 y155~235（高 80），中间 y150 空带
-#   炉口 y≈165；香从炉口向上插到 y≈120（占过渡带，不遮佛）
-#   动态区 (100,125)-(140,155)：香身/香头/青烟/叩拜涟漪；其余像素锁死。
-# 交互：默认三炷香燃；feed 添香（≤5）；tap 叩拜（金涟漪+香火旺）；reset 熄香。
-# 佛光呼吸粒子只画在母版纯黑区（v=0），主体字节不动。
+# 老板 2026.12.19 拍板重新设计：竖排两元素必然画成窄条（两侧全空）→ 改分层：
+#   层1 bg.bin       佛陀半身特写 240×240 整帧（1:1，黑=0）
+#   层2 burner.bin   香炉前景 90×78（烘焙期从母版缩好，运行时 1:1 blit）
+#   层3 程序化        香/香头/青烟/叩拜涟漪（只在动态区）
+# 保真：所有层屏幕字节 == bin 字节（1:1）；缩放只在烘焙期一次性完成。
+# 构图：佛铺满主画面，香炉前景居中贴底（x75 y162，炉口屏幕 y≈173）。
+# 互动：默认三炷香燃；feed 添香(≤5)；tap 叩拜；reset 熄香。
 
 import math
 import random
 
 W = H = 240
 TWO_PI = 6.28318530718
-MASTER_SIZE = W * H * 2
-DX0, DY0, DX1, DY1 = 100, 125, 140, 155
+FRAME = W * H * 2
+BX, BY, BW, BH = 75, 162, 90, 78      # 香炉摆放（前景居中贴底）
+MOUTH = 11                              # 炉口在香炉精灵内的 y
+# 动态区：香炉上方通道（香身/青烟/涟漪），香短 20px
+DX0, DY0, DX1, DY1 = 96, 140, 144, 178
 SLOTS = (108, 120, 132)
-BURN_Y = 148
+BURN_Y = BY + MOUTH
 
-C_STICK = 0x9820        # 香身赭红（RGB≈158,4,0）
+C_STICK = 0x9820        # 香身赭红
 C_EMBER = 0xFFE0        # 香头亮金
-C_EMBER_D = 0xC800      # 余烬暗红
+C_EMBER_D = 0xC800
 C_SMOKE = 0xC7FF        # 青烟亮白青
 C_SMOKE_D = 0x8D76
-C_GOLD = 0xFE6A
-C_HALO = 0xFE6A         # 佛光金点
+C_GOLD = 0xFE6A         # 金
+C_HALO = 0xFE6A
 
 
 class Theme:
@@ -35,7 +37,8 @@ class Theme:
     def __init__(self, api):
         self.api = api
         self.cv = api.cv
-        self.master = None
+        self.bg = None
+        self.burner = None
         self.t = 0.0
         self.sticks = []
         self.ripple = 0.0
@@ -48,33 +51,41 @@ class Theme:
         self.ripple = 0.0
         self.boost = 0.0
         self.speed = max(0.0, min(4.0, float(cfg.get("burnSpeed", 100) or 100))) / 100.0
-        self.master = None
+        self.bg = None
+        self.burner = None
         try:
+            import json
             _d = __file__.replace("\\", "/").rsplit("/", 1)[0]
             if _d and not _d.startswith("/") and ":" not in _d[:3]:
                 _d = "/" + _d
-            _b = bytearray(MASTER_SIZE)
-            _f = open(_d + "/master.bin", "rb")
-            _n = _f.readinto(_b)
-            _f.close()
-            if _n == MASTER_SIZE:
-                self.master = _b
+            _b = bytearray(FRAME)
+            _f = open(_d + "/bg.bin", "rb")
+            _n = _f.readinto(_b); _f.close()
+            if _n == FRAME:
+                self.bg = _b
+            _sz = json.load(open(_d + "/sizes.json"))
+            bw, bh = _sz["burner"]
+            _b2 = bytearray(bw * bh * 2)
+            _f2 = open(_d + "/burner.bin", "rb")
+            _n2 = _f2.readinto(_b2); _f2.close()
+            if _n2 == bw * bh * 2:
+                self.burner = (_b2, bw, bh)
         except Exception:
             pass
-        if self.master is None:
-            print("[shrine] master bin missing -> vector fallback")
+        if self.bg is None or self.burner is None:
+            print("[shrine] layer bins missing -> vector fallback")
         self.sticks = []
         for i in range(3):
-            self._add_stick(SLOTS[i], 16.0 + i * 2.0)
+            self._add_stick(SLOTS[i], 14.0 + i * 2.0)
         random.seed(31)
         self.part = [[random.uniform(0, W), random.uniform(0, H),
                       random.uniform(0.3, 0.8), random.uniform(0, TWO_PI)] for _ in range(10)]
 
     def _add_stick(self, x, length):
         smoke = []
-        for i in range(8):
-            smoke.append([float(x) + random.uniform(-1.2, 1.2), BURN_Y - length,
-                          i * 5.0, random.uniform(0.5, 1.0), random.uniform(0, TWO_PI)])
+        for i in range(6):
+            smoke.append([float(x) + random.uniform(-1, 1), BURN_Y - length,
+                          i * 7.0, random.uniform(0.5, 1.0), random.uniform(0, TWO_PI)])
         self.sticks.append([float(x), float(length), random.uniform(0, TWO_PI), smoke])
 
     def update(self, dt):
@@ -88,14 +99,13 @@ class Theme:
             head_y = BURN_Y - st[1]
             for p in st[3]:
                 p[1] = head_y
-                p[2] += dt * (11.0 + 5.0 * p[3]) * k
-                if p[2] > 40.0:
+                p[2] += dt * (10.0 + 5.0 * p[3]) * k
+                if p[2] > 35.0:
                     p[2] = 0.0
-                    p[0] = st[0] + random.uniform(-1.2, 1.2)
+                    p[0] = st[0] + random.uniform(-1, 1)
                     p[4] = random.uniform(0, TWO_PI)
-                p[0] += math.sin(self.t * 1.3 * k + p[4] + p[2] * 0.08) * dt * 6.0 * k
+                p[0] += math.sin(self.t * 1.3 * k + p[4] + p[2] * 0.08) * dt * 5.0 * k
         self.sticks = [st for st in self.sticks if st[1] > 0.0]
-        # 佛光粒子（黑区上浮）
         for p in self.part:
             p[1] -= dt * 10.0 * k * p[2]
             p[0] += math.sin(self.t * 0.6 * k + p[3]) * dt * 3.0 * k
@@ -116,33 +126,47 @@ class Theme:
         fb[i + 1] = c & 0xFF
 
     def _put_black(self, fb, x, y, c):
-        """只在母版纯黑区写（佛光粒子，主体字节不动）。"""
         xi = int(x); yi = int(y)
         if xi < 0 or xi >= W or yi < 0 or yi >= H:
             return
         i = (yi * W + xi) * 2
-        m = self.master
-        if m[i] or m[i + 1]:
+        if self.bg[i] or self.bg[i + 1]:
             return
         fb[i] = c >> 8
         fb[i + 1] = c & 0xFF
 
     def draw(self, cv):
         fb = cv.buf
-        m = self.master
-        if m is None:
+        if self.bg is None or self.burner is None:
             cv.clear(0)
             return
-        fb[:] = m
-        # 佛光呼吸点（黑区）
+        # 层1：佛陀整帧 1:1
+        fb[:] = self.bg
+        # 佛光粒子（只在佛陀层黑区）
         s = math.sin(self.t * 0.9 * self.speed)
         if s > 0.2:
             for i in range(18):
                 a = i * TWO_PI / 18.0 + self.t * 0.05 * self.speed
-                self._put_black(fb, 120 + math.cos(a) * 80, 78 + math.sin(a) * 80, C_HALO)
+                self._put_black(fb, 120 + math.cos(a) * 100, 110 + math.sin(a) * 100, C_HALO)
         for p in self.part:
             self._put_black(fb, p[0], p[1], C_HALO if p[2] > 0.55 else C_SMOKE_D)
-        # 香
+        # 层2：香炉前景 1:1 blit（黑=透明）
+        burn, bw, bh = self.burner
+        for y in range(bh):
+            sy = BY + y
+            if sy < 0 or sy >= H:
+                continue
+            row = y * bw * 2
+            for x in range(bw):
+                sx = BX + x
+                if sx < 0 or sx >= W:
+                    continue
+                i = row + x * 2
+                if burn[i] or burn[i + 1]:
+                    d = (sy * W + sx) * 2
+                    fb[d] = burn[i]
+                    fb[d + 1] = burn[i + 1]
+        # 层3：香
         for st in self.sticks:
             x, length = st[0], st[1]
             top = BURN_Y - length
@@ -156,12 +180,11 @@ class Theme:
                 self._put_dyn(fb, p[0], sy, C_SMOKE)
                 self._put_dyn(fb, p[0] + 1, sy, C_SMOKE_D)
                 self._put_dyn(fb, p[0], sy + 1, C_SMOKE_D)
-        # 叩拜涟漪（香炉上方动态区）
         if self.ripple > 0.0:
             r = (1.0 - self.ripple) * 14.0
             for i in range(16):
                 a = i * TWO_PI / 16.0
-                self._put_dyn(fb, 120 + math.cos(a) * r, 148 + math.sin(a) * r * 0.4, C_GOLD)
+                self._put_dyn(fb, 120 + math.cos(a) * r, BURN_Y + math.sin(a) * r * 0.4, C_GOLD)
 
     def command(self, cmd):
         t = cmd.get("t")
@@ -170,7 +193,7 @@ class Theme:
                 self.sticks.pop(0)
             free = [s for s in SLOTS if s not in [st[0] for st in self.sticks]]
             x = free[0] if free else SLOTS[len(self.sticks) % 3]
-            self._add_stick(x, 16.0 + random.uniform(0, 4))
+            self._add_stick(x, 14.0 + random.uniform(0, 4))
         elif t == "tap":
             self.ripple = 1.0
             self.boost = 1.5
@@ -180,5 +203,6 @@ class Theme:
             self.boost = 0.0
 
     def state(self):
-        return {"theme": "dunhuang_shrine", "master": 1 if self.master is not None else 0,
-                "sticks": len(self.sticks), "smoke": sum(len(st[3]) for st in self.sticks)}
+        return {"theme": "dunhuang_shrine", "bg": 1 if self.bg is not None else 0,
+                "burner": 1 if self.burner is not None else 0,
+                "sticks": len(self.sticks)}
