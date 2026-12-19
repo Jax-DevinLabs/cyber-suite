@@ -2,18 +2,45 @@
   "id": "dunhuang_shrine",
   "name": "敦煌佛龛",
   "name_en": "Dunhuang Shrine",
-  "ver": "1.0.0",
+  "ver": "2.0.0",
   "author": "cyber-suite",
-  "desc": "佛陀+香炉同屏（老板拍板）：美工一张敦煌壁画母版同时画好大小与位置——上佛下炉中轴对齐（佛 y10~145 高135，炉 y155~235 高80），1:1 整帧 RGB565 复刻，屏幕逐像素一致。动态区 (95,112)-(145,172) 为香炉上方通道：三炷香燃尽/香头明灭/青烟上升/叩拜涟漪；其余像素锁死 diff=0。佛光呼吸点只画母版黑区。feed 添香(≤5)、tap 叩拜、reset 熄香。",
-  "tags": ["敦煌", "佛龛", "同屏", "母版复刻"],
+  "desc": "敦煌佛龛同屏 v2（佛陀+香炉放大版）：美工一张母版画好大小与位置——佛宽~42%屏高152px、炉宽~40%屏高88px、中轴对齐、上下留边；三炷短香（20px）插在炉口 y148，不遮佛。1:1 整帧 RGB565 复刻，动态区 (100,125)-(140,155) 为香通道（插香/青烟/叩拜涟漪），其余像素锁死逐字节 diff=0。feed 添香(≤5)、tap 叩拜、reset 熄香。",
+  "tags": [
+    "敦煌",
+    "佛龛",
+    "同屏",
+    "母版复刻"
+  ],
   "params": [
-    {"k": "burnSpeed", "label": "燃香速度", "type": "int", "min": 0, "max": 400, "def": 100, "unit": "%"}
+    {
+      "k": "burnSpeed",
+      "label": "燃香速度",
+      "type": "int",
+      "min": 0,
+      "max": 400,
+      "def": 100,
+      "unit": "%"
+    }
   ],
   "actions": [
-    {"k": "feed", "label": "添香 🕯️", "style": "primary"},
-    {"k": "tap", "label": "🙏 叩拜"},
-    {"k": "reset", "label": "熄香", "style": "danger"}
+    {
+      "k": "feed",
+      "label": "添香 🕯️",
+      "style": "primary"
+    },
+    {
+      "k": "tap",
+      "label": "🙏 叩拜"
+    },
+    {
+      "k": "reset",
+      "label": "熄香",
+      "style": "danger"
+    }
   ],
   "events": [],
-  "preview": {"accent": "#d98452", "bg": "#000000"}
+  "preview": {
+    "accent": "#d98452",
+    "bg": "#000000"
+  }
 }

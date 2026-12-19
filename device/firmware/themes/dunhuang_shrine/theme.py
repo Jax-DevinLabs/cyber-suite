@@ -6,7 +6,7 @@
 # 构图实测（母版 bunhuang_shrine_240.png）：
 #   佛陀 y10~145（高 135），香炉 y155~235（高 80），中间 y150 空带
 #   炉口 y≈165；香从炉口向上插到 y≈120（占过渡带，不遮佛）
-#   动态区 (95,112)-(145,172)：香身/香头/青烟/叩拜涟漪；其余像素锁死。
+#   动态区 (100,125)-(140,155)：香身/香头/青烟/叩拜涟漪；其余像素锁死。
 # 交互：默认三炷香燃；feed 添香（≤5）；tap 叩拜（金涟漪+香火旺）；reset 熄香。
 # 佛光呼吸粒子只画在母版纯黑区（v=0），主体字节不动。
 
@@ -16,9 +16,9 @@ import random
 W = H = 240
 TWO_PI = 6.28318530718
 MASTER_SIZE = W * H * 2
-DX0, DY0, DX1, DY1 = 95, 112, 145, 172
+DX0, DY0, DX1, DY1 = 100, 125, 140, 155
 SLOTS = (108, 120, 132)
-BURN_Y = 165
+BURN_Y = 148
 
 C_STICK = 0x9820        # 香身赭红（RGB≈158,4,0）
 C_EMBER = 0xFFE0        # 香头亮金
@@ -65,7 +65,7 @@ class Theme:
             print("[shrine] master bin missing -> vector fallback")
         self.sticks = []
         for i in range(3):
-            self._add_stick(SLOTS[i], 34.0 + i * 5.0)
+            self._add_stick(SLOTS[i], 16.0 + i * 2.0)
         random.seed(31)
         self.part = [[random.uniform(0, W), random.uniform(0, H),
                       random.uniform(0.3, 0.8), random.uniform(0, TWO_PI)] for _ in range(10)]
@@ -74,7 +74,7 @@ class Theme:
         smoke = []
         for i in range(8):
             smoke.append([float(x) + random.uniform(-1.2, 1.2), BURN_Y - length,
-                          i * 9.0, random.uniform(0.5, 1.0), random.uniform(0, TWO_PI)])
+                          i * 5.0, random.uniform(0.5, 1.0), random.uniform(0, TWO_PI)])
         self.sticks.append([float(x), float(length), random.uniform(0, TWO_PI), smoke])
 
     def update(self, dt):
@@ -89,7 +89,7 @@ class Theme:
             for p in st[3]:
                 p[1] = head_y
                 p[2] += dt * (11.0 + 5.0 * p[3]) * k
-                if p[2] > 65.0:
+                if p[2] > 40.0:
                     p[2] = 0.0
                     p[0] = st[0] + random.uniform(-1.2, 1.2)
                     p[4] = random.uniform(0, TWO_PI)
@@ -158,10 +158,10 @@ class Theme:
                 self._put_dyn(fb, p[0], sy + 1, C_SMOKE_D)
         # 叩拜涟漪（香炉上方动态区）
         if self.ripple > 0.0:
-            r = (1.0 - self.ripple) * 22.0
+            r = (1.0 - self.ripple) * 14.0
             for i in range(16):
                 a = i * TWO_PI / 16.0
-                self._put_dyn(fb, 120 + math.cos(a) * r, 165 + math.sin(a) * r * 0.5, C_GOLD)
+                self._put_dyn(fb, 120 + math.cos(a) * r, 148 + math.sin(a) * r * 0.4, C_GOLD)
 
     def command(self, cmd):
         t = cmd.get("t")
@@ -170,7 +170,7 @@ class Theme:
                 self.sticks.pop(0)
             free = [s for s in SLOTS if s not in [st[0] for st in self.sticks]]
             x = free[0] if free else SLOTS[len(self.sticks) % 3]
-            self._add_stick(x, 32.0 + random.uniform(0, 8))
+            self._add_stick(x, 16.0 + random.uniform(0, 4))
         elif t == "tap":
             self.ripple = 1.0
             self.boost = 1.5

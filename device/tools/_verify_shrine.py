@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """_verify_shrine.py —— 敦煌佛龛主题逐像素验收。
-判据：母版非黑像素、且不在拱门动态区 (95,112)-(145,172) 内的像素 = 锁死区，
+判据：母版非黑像素、且不在拱门动态区 (100,125)-(140,155) 内的像素 = 锁死区，
 渲染后必须逐字节 == 母版；动态区允许香/烟覆盖。"""
 import os, sys
 from PIL import Image
@@ -11,7 +11,7 @@ sys.path.insert(0, ROOT + "/firmware")
 sys.path.insert(0, ROOT + "/firmware/themes/dunhuang_shrine")
 MASTER = ROOT + "/firmware/themes/dunhuang_shrine/master.bin"
 W = H = 240
-DX0, DY0, DX1, DY1 = 95, 112, 145, 172
+DX0, DY0, DX1, DY1 = 100, 125, 140, 155
 master = open(MASTER, "rb").read()
 
 

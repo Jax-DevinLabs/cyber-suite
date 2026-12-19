@@ -17,8 +17,8 @@ JOBS = {
                         []),                    # 佛陀：光效只写纯黑区，非黑像素全锁死
     "incense": ("incense_dunhuang_240.png", "incense",
                 [(88, 43, 152, 105)]),          # 烧香：炉口+火焰背光区为动态区（插香/青烟）
-    "shrine": ("dunhuang_shrine_240.png", "dunhuang_shrine",
-               [(95, 112, 145, 172)]),          # 同屏佛龛：香炉上方通道（插香/青烟）
+    "shrine": ("shrine_v2_240.png", "dunhuang_shrine",
+               [(100, 125, 140, 155)]),          # 佛龛 v2：炉口上方短香通道（香长20px）
 }
 
 
