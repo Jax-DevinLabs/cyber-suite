@@ -26,8 +26,8 @@ BURN_Y = BY + MOUTH
 C_STICK = 0xC020        # 香身红（RGB≈192,1,0）
 C_EMBER = 0xFFE0        # 香头亮金
 C_EMBER_D = 0xC800
-C_SMOKE = 0xAD55        # 灰烟亮灰（RGB≈173,170,170）
-C_SMOKE_D = 0x8D76
+C_SMOKE = 0xE71C        # 灰烟亮灰白（RGB≈231,225,225）——加强可见度
+C_SMOKE_D = 0xAD55      # 灰烟中灰
 C_GOLD = 0xFE6A         # 金
 C_HALO = 0xFE6A
 
@@ -76,7 +76,7 @@ class Theme:
 
     def _add_stick(self, x, length):
         smoke = []
-        for i in range(8):
+        for i in range(12):
             smoke.append([float(x) + random.uniform(-1, 1), BURN_Y - length,
                           i * 7.0, random.uniform(0.5, 1.0), random.uniform(0, TWO_PI)])
         self.sticks.append([float(x), float(length), random.uniform(0, TWO_PI), smoke])
@@ -147,9 +147,13 @@ class Theme:
             self._put_dyn(fb, x + 1, int(top), C_EMBER_D)
             for p in st[3]:
                 sy = p[1] - p[2]
+                # 3×3 灰色柔团（烟更明显）
                 self._put_dyn(fb, p[0], sy, C_SMOKE)
-                self._put_dyn(fb, p[0] + 1, sy, C_SMOKE_D)
+                self._put_dyn(fb, p[0] + 1, sy, C_SMOKE)
+                self._put_dyn(fb, p[0] - 1, sy, C_SMOKE_D)
+                self._put_dyn(fb, p[0] + 1, sy + 1, C_SMOKE_D)
                 self._put_dyn(fb, p[0], sy + 1, C_SMOKE_D)
+                self._put_dyn(fb, p[0], sy - 1, C_SMOKE_D)
         if self.ripple > 0.0:
             r = (1.0 - self.ripple) * 8.0
             for i in range(16):
