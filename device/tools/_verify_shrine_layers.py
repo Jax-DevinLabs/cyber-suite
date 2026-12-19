@@ -11,9 +11,9 @@ sys.path.insert(0, ROOT); sys.path.insert(0, ROOT + "/firmware")
 W = H = 240
 BG = open(D + "/bg.bin", "rb").read()
 BURN = open(D + "/burner.bin", "rb").read()
-BW, BH = 90, 78
-BX, BY = 75, 162
-DX0, DY0, DX1, DY1 = 96, 140, 144, 178
+BW, BH = 60, 52
+BX, BY = 90, 188
+DX0, DY0, DX1, DY1 = 100, 172, 140, 200
 
 
 def check(fb, tag):

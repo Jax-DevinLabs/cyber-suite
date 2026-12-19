@@ -11,7 +11,7 @@ from PIL import Image
 BASE = r"C:/Users/q1372/WorkBuddy/2026-12-11-11-43-28/_待删除/cyber_buddha"
 OUT = r"D:/projeck_work/cyber-suite/device/firmware/themes/dunhuang_shrine"
 W = H = 240
-BURNER_W = 90          # 香炉在最终画面的宽度（前景缩小）
+BURNER_W = 60          # 香炉在最终画面的宽度（前景再缩小，拉开与佛陀层次）
 
 
 def rgb565(r, g, b):
